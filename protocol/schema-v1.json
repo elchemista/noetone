@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Personal Radio — Pacchetto italiano v1",
+  "type": "object",
+  "required": ["schema_version", "language", "episode", "chapters"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "language": { "type": "string", "pattern": "^[iI][tT](-[A-Za-z0-9]+)*$" },
+    "episode": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "description": { "type": "string" },
+        "tags": { "$ref": "#/$defs/tags" },
+        "narrator_voice": { "$ref": "#/$defs/voice" },
+        "host_voice": { "$ref": "#/$defs/voice" }
+      }
+    },
+    "chapters": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/chapter" }
+    },
+    "transitions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/transition" }
+    },
+    "sources": { "type": "array", "items": { "type": "object" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S" },
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "tags": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+    "order": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+    "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+    "voice": { "enum": ["if_sara", "im_nicola"] },
+    "chapter": {
+      "type": "object",
+      "required": ["id", "title", "segments"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/text" },
+        "order": { "$ref": "#/$defs/order" },
+        "summary": { "type": "string" },
+        "tags": { "$ref": "#/$defs/tags" },
+        "complexity": { "$ref": "#/$defs/rating" },
+        "calmness": { "$ref": "#/$defs/rating" },
+        "radio_eligible": { "type": "boolean" },
+        "segments": { "type": "array", "items": { "$ref": "#/$defs/segment" } }
+      }
+    },
+    "segment": {
+      "type": "object",
+      "required": ["id", "order", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "order": { "$ref": "#/$defs/order" },
+        "text": { "$ref": "#/$defs/text" },
+        "speed": { "type": "number", "minimum": 0.5, "maximum": 2 },
+        "pause_after_ms": { "type": "integer", "minimum": 0, "maximum": 5000 }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "required": ["id", "role", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "from": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "to": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "role": { "const": "host" },
+        "text": { "$ref": "#/$defs/text" }
+      },
+      "if": { "required": ["from"], "properties": { "from": { "type": "string" } } },
+      "then": { "required": ["to"], "properties": { "to": { "$ref": "#/$defs/id" } } }
+    }
+  }
+}

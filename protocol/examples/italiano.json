@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "language": "it",
+  "episode": {
+    "id": "relazioni-e-sistemi",
+    "title": "La natura delle relazioni",
+    "description": "Due prospettive su come un sistema impara dalle sue parti.",
+    "tags": ["sistemi", "ricerca"],
+    "narrator_voice": "if_sara",
+    "host_voice": "im_nicola"
+  },
+  "chapters": [
+    {
+      "id": "reti",
+      "order": 1,
+      "title": "Come apprende una rete",
+      "summary": "Perché contano le relazioni fra le parti.",
+      "tags": ["sistemi", "relazioni"],
+      "complexity": 2,
+      "calmness": 4,
+      "radio_eligible": true,
+      "segments": [
+        {
+          "id": "reti-01",
+          "order": 1,
+          "text": "Una rete cambia quando cambiano le relazioni tra le sue parti."
+        }
+      ]
+    },
+    {
+      "id": "oloni",
+      "order": 2,
+      "title": "La natura degli oloni",
+      "summary": "Un'unità può essere autonoma e far parte di un insieme.",
+      "tags": ["sistemi", "relazioni"],
+      "complexity": 2,
+      "calmness": 5,
+      "radio_eligible": true,
+      "segments": [
+        {
+          "id": "oloni-01",
+          "order": 1,
+          "text": "Un olone è un insieme per le sue parti e una parte per l'insieme che lo contiene."
+        }
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "id": "introduzione",
+      "from": null,
+      "to": null,
+      "role": "host",
+      "text": "Oggi scopriamo il ruolo delle relazioni nei sistemi."
+    },
+    {
+      "id": "reti-oloni",
+      "from": "reti",
+      "to": "oloni",
+      "role": "host",
+      "text": "Dal comportamento della rete passiamo al ruolo delle sue parti."
+    }
+  ],
+  "sources": []
+}

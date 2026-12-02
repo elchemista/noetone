@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Personal Radio</string>
+    <style name="Theme.PersonalRadio" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#131513</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#DFBF83</item>
+    </style>
+</resources>

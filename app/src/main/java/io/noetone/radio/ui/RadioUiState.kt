@@ -1,0 +1,75 @@
+package io.noetone.radio.ui
+
+data class RadioUiState(
+    val episodes: List<PodcastUi> = emptyList(),
+    val selectedEpisodeId: String? = null,
+    val importSequence: Int = 0,
+    val playingEpisodeId: String? = null,
+    val playingSegmentId: String? = null,
+    val playingVoice: String? = null,
+    val playingLabel: String? = null,
+    val isPlaying: Boolean = false,
+    val isRadioPlayback: Boolean = false,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val playbackSpeed: Float = 1f,
+    val timerMinutes: Int? = null,
+    val nightMode: Boolean = false,
+    val modelInstalled: Boolean = false,
+    val modelInstalling: Boolean = false,
+    val modelProgress: Float? = null,
+    val modelMessage: String? = null,
+    val modelDownloadSize: String? = null,
+    val modelFilename: String? = null,
+    val isGenerating: Boolean = false,
+    val generatingEpisodeId: String? = null,
+    val message: String? = null,
+    val revisionMessage: String? = null,
+)
+
+data class PodcastUi(
+    val id: String,
+    val title: String,
+    val description: String = "",
+    val segments: List<SegmentUi> = emptyList(),
+    val ready: Int = 0,
+    val total: Int = 0,
+    val failed: Int = 0,
+    val estimatedDurationMs: Long = 0,
+    val durationMs: Long = 0,
+    val radioReady: Boolean = false,
+    val narratorName: String? = null,
+) {
+    val canPlay: Boolean get() = segments.firstOrNull()?.ready ?: (ready > 0)
+    val allSegmentsReady: Boolean get() = total > 0 && ready == total
+}
+
+data class SegmentUi(
+    val id: String,
+    val title: String,
+    val ready: Boolean,
+    val durationMs: Long = 0,
+    val chapter: String? = null,
+)
+
+sealed interface RadioAction {
+    data object PickContent : RadioAction
+    data object CopyEditorialPrompt : RadioAction
+    data object PickModel : RadioAction
+    data object DownloadModel : RadioAction
+    data object PlayRadio : RadioAction
+    data object SkipRadio : RadioAction
+    data object TogglePlayback : RadioAction
+    data object PauseGeneration : RadioAction
+    data object DismissMessage : RadioAction
+    data object ConfirmRevision : RadioAction
+    data object CancelRevision : RadioAction
+    data class ImportText(val title: String, val text: String, val radioEligible: Boolean = false) : RadioAction
+    data class SelectEpisode(val id: String) : RadioAction
+    data class Play(val id: String, val segmentId: String? = null) : RadioAction
+    data class Generate(val id: String) : RadioAction
+    data class Retry(val id: String) : RadioAction
+    data class SetSpeed(val speed: Float) : RadioAction
+    data class SetTimer(val minutes: Int?) : RadioAction
+    data class SetNight(val enabled: Boolean) : RadioAction
+}

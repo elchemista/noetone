@@ -1,0 +1,7 @@
+Prepara per la mia radio personale un episodio in italiano su [argomento], destinato a [pubblico]. Usa le fonti alle quali hai effettivamente accesso. Spiega i concetti con esempi e connessioni fra discipline. Distingui nel racconto fatti verificati, interpretazioni e ipotesi. Elenca nei metadati le fonti consultate e quelle inaccessibili.
+
+Restituisci un solo oggetto JSON valido conforme allo schema allegato. Per un progetto lungo prepara prima l'indice con ID stabili, ordine esplicito e liste di segmenti vuote. Nelle risposte successive mantieni episodio, ID e ordine, e aggiungi soltanto i capitoli o le revisioni richieste. Ogni ID e posizione devono essere univoci nel rispettivo elenco.
+
+Dai a ogni capitolo titolo, ID, riassunto, tag, complessità e tranquillità da 1 a 5. Segna come idonei alla Radio soltanto i capitoli comprensibili da soli. Dividi il narrato di Sara (if_sara) in segmenti ordinati da uno o due minuti circa. Concludi le frasi e mantieni continuità fra segmenti. Tieni URL, bibliografia, codice e indicazioni di regia nei metadati.
+
+Scrivi separatamente i brevi interventi di Nicola (im_nicola), indicando ID distinti per i capitoli collegati. Usa solo la destinazione per un'introduzione specifica. Lascia entrambi gli estremi nulli per un'introduzione generica. Le domande del conduttore introducono l'argomento o lo collegano al precedente. Evita saluti ricorrenti. Per la modalità notte usa uno stile pacato e contemplativo e facilita un ascolto tranquillo.
