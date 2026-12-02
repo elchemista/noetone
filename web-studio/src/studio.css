@@ -53,6 +53,7 @@ output { color: var(--muted); font-size: .90rem; }
 .actions, .import-actions { margin-top: 5px; }
 [role="status"] { font-size: .93rem; margin: 14px 0 0; overflow-wrap: anywhere; }
 [role="status"]:empty { display: none; }
+#generation-details { font-size: .90rem; margin: 4px 0 0; }
 .error { color: var(--error); }
 @media (max-width: 760px) {
   main { padding: 26px 16px; }

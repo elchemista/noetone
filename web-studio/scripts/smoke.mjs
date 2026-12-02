@@ -11,7 +11,8 @@ import { translate } from '../src/locale.js';
 
 const model = process.argv[2];
 const disableJspi = process.env.STUDIO_SMOKE_DISABLE_JSPI === '1';
-if (!model && !disableJspi) throw new Error('Passare il percorso di kokoro_int8_fp16.litertlm.');
+const simulateStall = process.env.STUDIO_SMOKE_STALL === '1';
+if (!model && !disableJspi && !simulateStall) throw new Error('Passare il percorso di kokoro_int8_fp16.litertlm.');
 const host = process.env.STUDIO_SMOKE_HOST || Object.values(networkInterfaces()).flat()
   .find(item => item.family === 'IPv4' && !item.internal)?.address;
 if (!host) throw new Error('Serve un indirizzo HTTP non loopback per la prova.');
@@ -26,6 +27,7 @@ const text = language === 'en' ? 'The radio is ready.' : 'Prova la radio.';
 const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; connect-src 'self'; form-action 'none'";
 const voices = language === 'en' ? ['af_heart', 'am_adam'] : ['if_sara', 'im_nicola'];
 let nextJob = 0;
+let running = false;
 let title;
 let failPostImportRefresh = false;
 let fixtureError;
@@ -75,14 +77,16 @@ const server = createServer(async (request, response) => {
           }
           send(response, 200, { episodes: title ? [{
             id: 'demo', title, ready: audio.length, total: voices.length,
-            queued: Math.max(0, voices.length - nextJob), failed: disableJspi ? 1 : 0,
+            queued: Math.max(0, voices.length - nextJob), running: Number(running), failed: disableJspi ? 1 : 0,
           }] : [] });
           return;
         case '/api/v1/jobs/claim': {
           assert.equal((await json(request)).episodeId, 'demo');
           const voiceId = voices[nextJob++];
-          if (voiceId) send(response, 200, { id: voiceId, attempt: 'a', voiceId, text, speed: 0.95, pauseAfterMs: 200 });
-          else send(response, 204);
+          if (voiceId) {
+            running = true;
+            send(response, 200, { id: voiceId, attempt: 'a', voiceId, text, speed: Math.fround(0.95), pauseAfterMs: 200 });
+          } else send(response, 204);
           return;
         }
       }
@@ -101,8 +105,15 @@ const server = createServer(async (request, response) => {
         const output = data.subarray(44);
         assert.ok(output.length > 24_000 && output.some(byte => byte !== 0));
         audio.push({ hash: createHash('sha256').update(output).digest('hex'), seconds: (output.length / 48_000).toFixed(2) });
+        running = false;
         send(response, 204);
-      } else if (path.endsWith('/heartbeat') || path.endsWith('/fail')) {
+      } else if (path.endsWith('/fail')) {
+        assert.ok(simulateStall);
+        assert.equal((await json(request)).retry, true);
+        running = false;
+        nextJob--;
+        send(response, 204);
+      } else if (path.endsWith('/heartbeat')) {
         send(response, 204);
       } else send(response, 404);
       return;
@@ -113,9 +124,15 @@ const server = createServer(async (request, response) => {
     }
     const file = path.endsWith('/kokoro_int8_fp16.litertlm') ? model : join(root, path === '/' ? 'index.html' : path);
     if (path.includes('/wasm/') || path.endsWith('.litertlm')) runtimeRequests.push(path);
-    const workerSource = disableJspi && /^\/assets\/synthesis-worker-.*\.js$/.test(path)
-      ? `WebAssembly.Suspending = undefined;\n${await readFile(file, 'utf8')}`
-      : null;
+    let workerSource;
+    if (/^\/assets\/synthesis-worker-.*\.js$/.test(path)) {
+      if (disableJspi) workerSource = `WebAssembly.Suspending = undefined;\n${await readFile(file, 'utf8')}`;
+      if (simulateStall) workerSource = `
+        self.onmessage = ({ data: { requestId, action } }) => {
+          self.postMessage(action === 'prepare' ? { requestId } : { requestId, audioSeconds: 2 });
+        };
+      `;
+    }
     const fileSize = workerSource ? Buffer.byteLength(workerSource) : (await stat(file)).size;
     response.writeHead(200, {
       'Content-Type': types[extname(file)] || 'application/octet-stream',
@@ -141,6 +158,7 @@ try {
     args: ['--disable-dev-shm-usage', '--no-proxy-server'],
   });
   const page = await browser.newPage();
+  if (simulateStall) await page.clock.install();
   page.on('console', message => {
     if (message.type() === 'error') console.error(message.text().slice(0, 500));
   });
@@ -173,6 +191,17 @@ try {
     assert.deepEqual(jobRequests, []);
     assert.equal(audio.length, 0);
     console.log(`${origin}, Chromium with JSPI disabled: import available, localized fallback shown, queue untouched`);
+  } else if (simulateStall) {
+    await page.waitForFunction(() => document.getElementById('generation-details').textContent.endsWith('0:02'));
+    await page.getByRole('button', { name: t('refresh'), exact: true }).click();
+    await page.getByText(t('episodeProgress', { ready: 0, total: 2, queued: 1, running: 1 }), { exact: true }).waitFor();
+    await page.clock.fastForward(5 * 60_000 + 1_000);
+    await page.getByText(t('synthesisTimeout'), { exact: true }).waitFor();
+    assert.equal(running, false);
+    assert.equal(nextJob, 0);
+    assert.equal(jobRequests.filter(path => path.endsWith('/fail')).length, 1);
+    assert.equal(audio.length, 0);
+    console.log(`${origin}, stalled worker: progress displayed, stalled segment requeued`);
   } else {
     await page.waitForFunction(expected => {
       const status = document.getElementById('generation-message');
@@ -181,6 +210,7 @@ try {
     assert.equal(await page.locator('#generation-message').innerText(), t('saved', 2));
     assert.equal(audio.length, 2);
     assert.notEqual(audio[0].hash, audio[1].hash);
+    assert.equal(runtimeRequests.filter(path => path.endsWith('.litertlm')).length, 1);
     console.log(`${origin}, Chromium, ${voices.join(', ')}: ${audio.map(x => `${x.seconds} s`).join(', ')}, WAV PCM16 mono at 24 kHz`);
   }
   assert.ifError(fixtureError);

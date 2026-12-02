@@ -15,6 +15,10 @@
     <string name="generation_openrouter_notification">OpenRouter sta preparando l’audio</string>
     <string name="generation_kokoro_notification">Kokoro sta preparando l’audio</string>
     <string name="generation_next_segment">Preparazione del prossimo segmento</string>
+    <string name="generation_loading_model">Caricamento del modello Kokoro</string>
+    <string name="generation_synthesizing">Sintesi del segmento in corso</string>
+    <string name="generation_rendered_audio">Audio generato in questo segmento · %1$s</string>
+    <string name="generation_saving_audio">Salvataggio del segmento audio</string>
     <string name="generation_pause_action">Pausa</string>
     <string name="generation_completed_count">Segmenti completati in questa sessione · %1$d</string>
     <string name="import_android_picker_required">Seleziona un file con il gestore documenti Android.</string>

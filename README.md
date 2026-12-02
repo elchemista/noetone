@@ -2,7 +2,7 @@
 
 # Noetone
 
-**Personal radio and podcasts for Android** · Kotlin · Local-first · `0.1.4-dev`
+**Personal radio and podcasts for Android** · Kotlin · Local-first · `0.1.5-dev`
 
 ## Why I built Noetone
 
@@ -13,7 +13,7 @@ Noetone turns scripts, structured episodes, and existing audio into a personal l
 ## Two ways to listen
 
 - **Podcast** plays an episode in chapter order with one narrator. Search the library, resume where you left off, or start listening as soon as the first segment is ready. Text imports appear in the library while their audio is queued.
-- **Radio** builds a continuous program from chapters marked for Radio that are ready to play. A separate host voice introduces or connects chapters when those transitions are available. Radio reuses the narration already generated for Podcast.
+- **Radio** builds a continuous program from chapters marked for Radio that are ready to play. A separate host voice introduces or connects chapters when those transitions are available. Radio reuses the narration already generated for Podcast and keeps a separate listening position.
 
 Both modes play offline and support background playback, speed controls, and a sleep timer.
 

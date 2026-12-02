@@ -193,7 +193,8 @@ internal class StudioHttpServer(
             val jobs = episode.segments.map { it.state } + episode.transitions.filterNot { it.pending }.map { it.state }
             entries.put(JSONObject().put("id", episode.id).put("title", episode.title)
                 .put("ready", jobs.count { it == JobState.READY }).put("total", jobs.size)
-                .put("queued", jobs.count { it == JobState.QUEUED }).put("failed", jobs.count { it == JobState.FAILED }))
+                .put("queued", jobs.count { it == JobState.QUEUED }).put("running", jobs.count { it == JobState.RUNNING })
+                .put("failed", jobs.count { it == JobState.FAILED }))
         }
         return json(JSONObject().put("episodes", entries))
     }

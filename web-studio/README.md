@@ -2,7 +2,7 @@
 
 Studio is the web interface served by Noetone on Android. Connect the phone and computer to the same trusted Wi-Fi network or hotspot. On the phone, open **+ → Studio · Web server → Start web server**. Open the displayed address in your computer’s browser and enter the pairing code.
 
-Import text, a JSON package, or an audio file. Text imports appear on the phone in **Podcast** while they wait for audio. Select an episode and choose **Generate in this browser** to run Kokoro on the computer’s CPU. Finished segments are saved to the phone.
+Import text, a JSON package, or an audio file. Text imports appear on the phone in **Podcast** while they wait for audio. Select an episode and choose **Generate in this browser** to run Kokoro on the computer’s CPU. Studio shows elapsed time and the duration of audio produced in the current segment. Finished segments are saved to the phone. If Kokoro emits no audio for five minutes, Studio stops the worker and returns the unfinished segment to the queue.
 
 The browser worker uses MediaPipe Tasks Audio 1.2.3 and WebAssembly. It loads the runtime and the 295 MB Kokoro model over the local network from the phone. Sara and Nicola speak Italian, and Heart and Adam speak American English. Studio’s interface language is independent of the episode language. [MediaPipe text-to-speech documentation](https://developers.google.com/edge/mediapipe/solutions/audio/text_to_speech/index)
 
@@ -22,6 +22,7 @@ With Chromium installed, run the tests from this directory after building Studio
 npm run smoke -- /path/to/kokoro_int8_fp16.litertlm
 STUDIO_SMOKE_LANGUAGE=en npm run smoke -- /path/to/kokoro_int8_fp16.litertlm
 STUDIO_SMOKE_DISABLE_JSPI=1 npm run smoke -- /path/to/kokoro_int8_fp16.litertlm
+STUDIO_SMOKE_STALL=1 npm run smoke
 ```
 
 Set `CHROMIUM` to use a different Chromium executable or `STUDIO_SMOKE_HOST` to select the local test address.

@@ -15,6 +15,10 @@ data class RadioUiState(
     val playingLabel: String? = null,
     val isPlaying: Boolean = false,
     val isRadioPlayback: Boolean = false,
+    val playbackEnded: Boolean = false,
+    val radioResumeEpisodeId: String? = null,
+    val radioResumeChapter: String? = null,
+    val lastPodcastEpisodeId: String? = null,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val playbackSpeed: Float = 1f,
@@ -29,6 +33,7 @@ data class RadioUiState(
     val modelFilename: String? = null,
     val isGenerating: Boolean = false,
     val generatingEpisodeId: String? = null,
+    val generationProgressMessage: String? = null,
     val message: String? = null,
     val revisionMessage: String? = null,
     val studio: StudioState = StudioState(),
@@ -46,13 +51,16 @@ data class PodcastUi(
     val ready: Int = 0,
     val total: Int = 0,
     val failed: Int = 0,
+    val generationInProgress: Boolean = false,
     val estimatedDurationMs: Long = 0,
     val durationMs: Long = 0,
     val radioReady: Boolean = false,
+    val canResume: Boolean = false,
+    val resumeRemainingMs: Long? = null,
     val narratorName: String? = null,
     val language: SpeechLanguage = SpeechLanguage.ITALIAN,
 ) {
-    val canPlay: Boolean get() = segments.firstOrNull()?.ready ?: (ready > 0)
+    val canPlay: Boolean get() = canResume || segments.firstOrNull()?.ready == true
     val allSegmentsReady: Boolean get() = total > 0 && ready == total
 }
 

@@ -312,7 +312,8 @@ fun RadioApp(
                                     episode = episode,
                                     state = state,
                                     onPlay = { segment ->
-                                        val switchingItem = segment != null && segment != state.playingSegmentId
+                                        val switchingItem = segment != null &&
+                                            (state.playbackEnded || segment != state.playingSegmentId)
                                         onAction(
                                             if (episode.id == state.playingEpisodeId &&
                                                 !state.isRadioPlayback && !switchingItem

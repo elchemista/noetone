@@ -31,6 +31,7 @@ class KokoroSpeechEngine(private val store: KokoroModelStore) : Closeable {
         destination: File,
         speed: Float = DEFAULT_SPEED,
         pauseAfterMs: Int = DEFAULT_PAUSE_MS,
+        onProgress: (Progress) -> Unit = {},
     ): Long = withContext(Dispatchers.IO) {
         val context = localizedContext(store.appContext)
         require(text.isNotBlank()) { context.getString(R.string.speech_segment_empty) }
@@ -44,7 +45,7 @@ class KokoroSpeechEngine(private val store: KokoroModelStore) : Closeable {
             }
             try {
                 if (!store.isInstalled) throw IOException(context.getString(R.string.speech_model_required))
-                val task = sessionFor(speed, context)
+                val task = sessionFor(speed, context) { onProgress(Progress.LoadingModel) }
                 val parent = destination.absoluteFile.parentFile
                     ?: throw IOException(context.getString(R.string.speech_audio_destination))
                 parent.mkdirs()
@@ -53,6 +54,8 @@ class KokoroSpeechEngine(private val store: KokoroModelStore) : Closeable {
                     if (parent.usableSpace < MIN_AUDIO_SPACE) {
                         throw IOException(context.getString(R.string.speech_audio_storage_low))
                     }
+                    var renderedSamples = 0L
+                    onProgress(Progress.Synthesizing)
                     val gain = PcmSegmentWriter(pcm, context).use { writer ->
                         task.synthesizeStream(text, SynthesisOptions(voiceId = voiceId)).collect { chunk ->
                             currentCoroutineContext().ensureActive()
@@ -61,11 +64,16 @@ class KokoroSpeechEngine(private val store: KokoroModelStore) : Closeable {
                                 context.getString(R.string.speech_sample_rate)
                             }
                             writer.write(chunk.samples)
+                            if (chunk.samples.isNotEmpty()) {
+                                renderedSamples += chunk.samples.size
+                                onProgress(Progress.RenderedAudio(renderedSamples * 1000 / KokoroAudio.SAMPLE_RATE))
+                            }
                         }
                         currentCoroutineContext().ensureActive()
                         synchronized(lifecycleLock) { checkOpen(context) }
                         writer.finish(pauseAfterMs)
                     }
+                    onProgress(Progress.Encoding)
                     KokoroAudio.encode(pcm, destination, gain, context)
                 } finally {
                     pcm.delete()
@@ -80,14 +88,17 @@ class KokoroSpeechEngine(private val store: KokoroModelStore) : Closeable {
         }
     }
 
-    private fun sessionFor(speed: Float, context: Context): TextToSpeech {
+    private fun sessionFor(speed: Float, context: Context, onLoading: () -> Unit): TextToSpeech {
         val previous = synchronized(lifecycleLock) {
             checkOpen(context)
             session?.takeIf { it.speed == speed }?.let { return it.task }
             detachSession()
         }
         previous?.close()
-        val task = openKokoro(store.modelFile, speed, context)
+        onLoading()
+        val cacheDirectory = File(context.cacheDir, "kokoro/${KokoroModelStore.MODEL_REVISION}/$REVISION")
+        val cachePath = cacheDirectory.takeIf { it.isDirectory || it.mkdirs() }?.absolutePath.orEmpty()
+        val task = openKokoro(store.modelFile, speed, context, cachePath)
         synchronized(lifecycleLock) {
             session = Session(speed, task)
             checkOpen(context)
@@ -120,6 +131,13 @@ class KokoroSpeechEngine(private val store: KokoroModelStore) : Closeable {
     }
 
     private data class Session(val speed: Float, val task: TextToSpeech)
+
+    sealed interface Progress {
+        data object LoadingModel : Progress
+        data object Synthesizing : Progress
+        data class RenderedAudio(val durationMs: Long) : Progress
+        data object Encoding : Progress
+    }
 
     companion object {
         const val REVISION = "mediapipe-1.2.3-cpu-aac-v1"
@@ -156,7 +174,7 @@ internal suspend fun verifyKokoroBundle(bundle: File, appContext: Context) {
     }
 }
 
-private fun openKokoro(bundle: File, speed: Float, context: Context): TextToSpeech {
+private fun openKokoro(bundle: File, speed: Float, context: Context, cachePath: String = ""): TextToSpeech {
     val task = try {
         TextToSpeech.create(
             TextToSpeechOptions(
@@ -166,6 +184,7 @@ private fun openKokoro(bundle: File, speed: Float, context: Context): TextToSpee
                     .build(),
                 defaultVoiceId = KokoroSpeechEngine.DEFAULT_VOICE_ID,
                 speakingRate = speed,
+                cacheDir = cachePath,
             ),
         )
     } catch (error: LinkageError) {

@@ -14,10 +14,14 @@ self.fetch = (input, options) => {
 const sampleRate = 24_000;
 const supportedVoices = new Set(Object.keys(voiceNames));
 const maxWavBytes = 32 * 1024 * 1024;
+const wavHeaderBytes = 44;
+const defaultSpeed = 0.95;
 let engine;
 let currentSpeed;
 
 async function getEngine(speed, t) {
+  // Match Android's Float representation of both the default and each job's rate.
+  speed = Math.fround(speed);
   if (engine && currentSpeed === speed) return engine;
   // The shipped MediaPipe WASM requires JSPI even with its CPU delegate.
   if (typeof WebAssembly !== 'object' || typeof WebAssembly.Suspending !== 'function' ||
@@ -42,13 +46,9 @@ async function getEngine(speed, t) {
   return engine;
 }
 
-function encodeWav(samples, t) {
-  if (!samples.length || !samples.some(sample => Number.isFinite(sample) && Math.abs(sample) > 0.001)) {
-    throw new Error(t('silent'));
-  }
-  const bytes = 2 * samples.length;
-  if (bytes + 44 > maxWavBytes) throw new Error(t('largeSegment'));
-  const wav = new ArrayBuffer(bytes + 44);
+function encodeWav(chunks, sampleCount, t) {
+  const bytes = 2 * sampleCount;
+  const wav = new ArrayBuffer(bytes + wavHeaderBytes);
   const view = new DataView(wav);
   const labels = [[0, 'RIFF'], [8, 'WAVE'], [12, 'fmt '], [36, 'data']];
   for (const [offset, label] of labels) {
@@ -63,18 +63,44 @@ function encodeWav(samples, t) {
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   view.setUint32(40, bytes, true);
-  for (let i = 0; i < samples.length; i++) {
-    const sample = Number.isFinite(samples[i]) ? samples[i] : 0;
-    view.setInt16(44 + 2 * i, Math.round(Math.max(-1, Math.min(1, sample)) * 32767), true);
+  let offset = wavHeaderBytes;
+  let audible = false;
+  for (const samples of chunks) {
+    for (const value of samples) {
+      const sample = Number.isFinite(value) ? value : 0;
+      audible ||= Math.abs(sample) > 0.001;
+      view.setInt16(offset, Math.round(Math.max(-1, Math.min(1, sample)) * 32767), true);
+      offset += 2;
+    }
   }
+  if (!audible) throw new Error(t('silent'));
   return wav;
+}
+
+async function synthesize(tts, job, requestId, t) {
+  const stream = await tts.synthesizeStream(job.text, { voiceId: job.voiceId });
+  const chunks = [];
+  let sampleCount = 0;
+  try {
+    for await (const chunk of stream) {
+      if (!chunk.samples.length) continue;
+      if (chunk.sampleRateHz !== sampleRate) throw new Error(t('sampleRate'));
+      sampleCount += chunk.samples.length;
+      if (2 * sampleCount + wavHeaderBytes > maxWavBytes) throw new Error(t('largeSegment'));
+      chunks.push(chunk.samples.slice());
+      self.postMessage({ requestId, audioSeconds: sampleCount / sampleRate });
+    }
+  } finally {
+    stream.close();
+  }
+  return encodeWav(chunks, sampleCount, t);
 }
 
 self.onmessage = async ({ data: { requestId, action, job, language } }) => {
   const t = key => translate(language, key);
   try {
     if (action === 'prepare') {
-      if (!engine) await getEngine(0.95, t);
+      if (!engine) await getEngine(defaultSpeed, t);
       self.postMessage({ requestId });
       return;
     }
@@ -83,9 +109,7 @@ self.onmessage = async ({ data: { requestId, action, job, language } }) => {
       throw new Error(t('invalidJob'));
     }
     const tts = await getEngine(job.speed, t);
-    const result = await tts.synthesize(job.text, { voiceId: job.voiceId });
-    if (result.sampleRateHz !== sampleRate) throw new Error(t('sampleRate'));
-    const wav = encodeWav(result.samples, t);
+    const wav = await synthesize(tts, job, requestId, t);
     self.postMessage({ requestId, wav }, [wav]);
   } catch (error) {
     self.postMessage({ requestId, error: error instanceof Error ? error.message : t('synthesisFailed') });

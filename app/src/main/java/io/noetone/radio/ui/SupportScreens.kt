@@ -283,7 +283,7 @@ internal fun QueuePage(
         item {
             Text(
                 when {
-                    state.isGenerating -> stringResource(R.string.ui_queue_in_progress)
+                    state.isGenerating || episodes.any { it.generationInProgress } -> stringResource(R.string.ui_queue_in_progress)
                     episodes.isEmpty() -> stringResource(R.string.ui_queue_empty)
                     !state.modelInstalled -> stringResource(R.string.ui_queue_waiting_model)
                     else -> stringResource(R.string.ui_queue_ready)
@@ -293,6 +293,7 @@ internal fun QueuePage(
         }
         if (state.isGenerating) {
             item {
+                state.generationProgressMessage?.let { Text(it, color = Muted) }
                 OutlinedButton(onClick = onPause, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.ui_action_pause_generation))
                 }

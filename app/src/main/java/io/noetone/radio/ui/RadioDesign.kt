@@ -136,6 +136,7 @@ internal fun PlayControl(playing: Boolean, label: String, onClick: () -> Unit, s
 internal fun StationDial(
     playing: Boolean,
     canPlay: Boolean,
+    canResume: Boolean,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -186,7 +187,12 @@ internal fun StationDial(
             }
         }
         if (canPlay) {
-            PlayControl(playing, if (playing) stringResource(R.string.ui_action_pause_radio) else stringResource(R.string.ui_action_play_radio), onPlay, 72.dp)
+            val label = when {
+                playing -> R.string.ui_action_pause_radio
+                canResume -> R.string.ui_action_resume
+                else -> R.string.ui_action_play_radio
+            }
+            PlayControl(playing, stringResource(label), onPlay, 72.dp)
         } else {
             Box(
                 Modifier.size(62.dp).background(Color(0xFF342F21), CircleShape),

@@ -19,6 +19,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import io.noetone.radio.data.Episode
 import io.noetone.radio.data.ImportConflictException
 import io.noetone.radio.data.JobState
+import io.noetone.radio.data.PlaybackPosition
 import io.noetone.radio.playback.EPISODE_ID
 import io.noetone.radio.playback.CHAPTER_ID
 import io.noetone.radio.playback.MINUTES
@@ -73,7 +74,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private val controller = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java)))
         .buildAsync()
 
-    private val podcasts = repo.episodes.map { episodes -> episodes.map(Episode::toUi) }
+    private val podcasts = combine(repo.episodes.map { it.map(Episode::toUi) }, repo.positions) { episodes, positions ->
+        episodes.map { episode -> positions[episode.id]?.let(episode::withPosition) ?: episode }
+    }
     private val extraSettings = combine(app.openRouter.state, LocalServerService.state, ::Pair)
     val state = combine(podcasts, app.playback, app.generation, screen, extraSettings) { episodes, playback, generation, current, extra ->
         current.copy(
@@ -82,6 +85,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             playingSegmentId = playback.segmentId,
             isPlaying = playback.playing,
             isRadioPlayback = playback.radio,
+            playbackEnded = playback.ended,
+            radioResumeEpisodeId = playback.radioResumeEpisodeId,
+            radioResumeChapter = playback.radioResumeChapter,
+            lastPodcastEpisodeId = playback.lastPodcastEpisodeId,
             positionMs = playback.positionMs,
             durationMs = playback.durationMs,
             playbackSpeed = playback.speed,
@@ -91,6 +98,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             playingLabel = playback.label,
             isGenerating = generation.episodeId != null,
             generatingEpisodeId = generation.episodeId,
+            generationProgressMessage = generation.progressMessage,
             studio = extra.second,
             openRouterModel = extra.first.modelId.takeIf { extra.first.configured },
             openRouterRecipeKey = extra.first.recipeKey,
@@ -143,10 +151,18 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             RadioAction.SkipRadio -> command(SKIP_RADIO)
             RadioAction.TogglePlayback -> runAction {
                 val player = awaitController()
-                if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
-                else {
-                    if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition(0)
-                    player.play()
+                val playback = app.playback.value
+                val episodeId = playback.episodeId
+                when {
+                    player.playbackState == Player.STATE_ENDED && playback.radio ->
+                        player.sendCustomCommand(SessionCommand(SKIP_RADIO, Bundle.EMPTY), Bundle.EMPTY)
+                    player.playbackState == Player.STATE_ENDED && episodeId != null ->
+                        player.sendCustomCommand(
+                            SessionCommand(PLAY_EPISODE, Bundle.EMPTY),
+                            Bundle().apply { putString(EPISODE_ID, episodeId) },
+                        )
+                    player.playWhenReady -> player.pause()
+                    else -> player.play()
                 }
             }
             is RadioAction.SetSpeed -> runAction { awaitController().setPlaybackSpeed(action.speed) }
@@ -293,6 +309,7 @@ private fun Episode.toUi(): PodcastUi {
         ready = segments.count { it.audioPath != null } + host.count { it.audioPath != null },
         total = segments.size + host.size,
         failed = segments.count { it.state == JobState.FAILED } + host.count { it.state == JobState.FAILED },
+        generationInProgress = segments.any { it.state == JobState.RUNNING } || host.any { it.state == JobState.RUNNING },
         estimatedDurationMs = segments.sumOf {
             if (it.audioPath != null) it.durationMs else it.text.wordCount() * 500L
         },
@@ -304,6 +321,15 @@ private fun Episode.toUi(): PodcastUi {
         },
         language = SpeechLanguage.fromTag(languageTag) ?: SpeechLanguage.ITALIAN,
     )
+}
+
+private fun PodcastUi.withPosition(saved: PlaybackPosition): PodcastUi {
+    val index = segments.indexOfFirst { it.id == saved.segmentId && it.ready }
+    if (index < 0 || (index == 0 && saved.positionMs <= 0)) return this
+    val remaining = if (segments.all { it.ready }) {
+        (durationMs - segments.take(index).sumOf { it.durationMs } - saved.positionMs).takeIf { it > 0 }
+    } else null
+    return copy(canResume = true, resumeRemainingMs = remaining)
 }
 
 private val words = Regex("\\S+")

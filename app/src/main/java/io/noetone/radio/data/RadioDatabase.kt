@@ -354,6 +354,12 @@ internal interface RadioDao {
     @Query("SELECT * FROM playback_positions WHERE episodeId = :episodeId")
     suspend fun position(episodeId: String): PlaybackPositionRow?
 
+    @Query("SELECT * FROM playback_positions")
+    fun observePositions(): Flow<List<PlaybackPositionRow>>
+
+    @Query("DELETE FROM playback_positions WHERE episodeId = :episodeId")
+    suspend fun clearPosition(episodeId: String)
+
     @Query(
         """
         SELECT EXISTS (

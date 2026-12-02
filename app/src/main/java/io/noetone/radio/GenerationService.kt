@@ -12,7 +12,10 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import android.text.format.DateUtils
 import android.util.Log
+import io.noetone.radio.data.GenerationJob
 import io.noetone.radio.data.KOKORO_ENGINE
 import io.noetone.radio.openrouter.OpenRouterSpeechEngine
 import io.noetone.radio.speech.KokoroSpeechEngine
@@ -67,7 +70,7 @@ class GenerationService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        radio.generation.value = GenerationState(episodeId)
+        radio.generation.value = GenerationState(episodeId, progressMessage = runtimeString(R.string.generation_next_segment))
         work = scope.launch {
             var message: String? = null
             try {
@@ -104,7 +107,12 @@ class GenerationService : Service() {
         val directory = File(filesDir, "audio").apply { mkdirs() }
         val power = getSystemService(PowerManager::class.java)
         val battery = getSystemService(BatteryManager::class.java)
+        val notifications = getSystemService(NotificationManager::class.java)
         var finished = 0
+        fun showProgress(message: String) {
+            radio.generation.value = GenerationState(episodeId, progressMessage = message)
+            notifications.notify(NOTIFICATION, notification(finished, cloud, message))
+        }
         KokoroSpeechEngine(radio.models).use { engine ->
             while (true) {
                 currentCoroutineContext().ensureActive()
@@ -119,15 +127,17 @@ class GenerationService : Service() {
                 val job = repo.claimNext(episodeId, engineKey) ?: break
                 val temp = File(directory, "${job.attempt}.partial.$extension")
                 val asset = File(directory, "${job.attempt}.$extension")
-                val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PersonalRadio:Generation")
+                val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PersonalRadio:Generation").apply {
+                    setReferenceCounted(false)
+                }
                 var published = false
                 try {
-                    wakeLock.acquire(600_000L)
+                    wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS)
                     val duration = if (authorization != null && remote != null) {
                         val role = if (job.host) KokoroSpeechEngine.HOST_VOICE_ID else KokoroSpeechEngine.DEFAULT_VOICE_ID
                         remote.synthesize(authorization, job.text, role, job.speed, temp)
                     } else {
-                        engine.synthesize(job.text, job.voiceId, temp, job.speed, job.pauseAfterMs)
+                        synthesizeKokoro(engine, job, temp, wakeLock, ::showProgress)
                     }
                     currentCoroutineContext().ensureActive()
                     check(duration > 0 && temp.length() > 0) { runtimeString(R.string.generation_empty_audio) }
@@ -137,7 +147,7 @@ class GenerationService : Service() {
                     }
                     if (published) {
                         finished++
-                        getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(finished, cloud))
+                        showProgress(runtimeString(R.string.generation_next_segment))
                     }
                 } catch (cancelled: CancellationException) {
                     withContext(NonCancellable) {
@@ -157,7 +167,45 @@ class GenerationService : Service() {
         }
     }
 
-    private fun notification(finished: Int, cloud: Boolean): Notification {
+    private suspend fun synthesizeKokoro(
+        engine: KokoroSpeechEngine,
+        job: GenerationJob,
+        destination: File,
+        wakeLock: PowerManager.WakeLock,
+        showProgress: (String) -> Unit,
+    ): Long {
+        val startedAt = SystemClock.elapsedRealtime()
+        var nextWakeRenewal = startedAt + WAKE_LOCK_RENEWAL_MS
+        var nextAudioUpdate = 0L
+        val duration = engine.synthesize(job.text, job.voiceId, destination, job.speed, job.pauseAfterMs) { progress ->
+            val now = SystemClock.elapsedRealtime()
+            if (now >= nextWakeRenewal) {
+                wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS)
+                nextWakeRenewal = now + WAKE_LOCK_RENEWAL_MS
+            }
+            when (progress) {
+                KokoroSpeechEngine.Progress.LoadingModel -> showProgress(runtimeString(R.string.generation_loading_model))
+                KokoroSpeechEngine.Progress.Synthesizing -> {
+                    Log.d(TAG, "Kokoro stream starting after ${now - startedAt}ms")
+                    showProgress(runtimeString(R.string.generation_synthesizing))
+                }
+                is KokoroSpeechEngine.Progress.RenderedAudio -> if (now >= nextAudioUpdate) {
+                    if (nextAudioUpdate == 0L) Log.d(TAG, "Kokoro emitted its first chunk after ${now - startedAt}ms")
+                    val audioTime = DateUtils.formatElapsedTime(progress.durationMs / 1000)
+                    showProgress(runtimeString(R.string.generation_rendered_audio, audioTime))
+                    nextAudioUpdate = now + AUDIO_UPDATE_INTERVAL_MS
+                }
+                KokoroSpeechEngine.Progress.Encoding -> {
+                    Log.d(TAG, "Kokoro encoding starting after ${now - startedAt}ms")
+                    showProgress(runtimeString(R.string.generation_saving_audio))
+                }
+            }
+        }
+        Log.d(TAG, "Kokoro produced ${duration}ms of audio in ${SystemClock.elapsedRealtime() - startedAt}ms")
+        return duration
+    }
+
+    private fun notification(finished: Int, cloud: Boolean, progress: String? = null): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
@@ -168,7 +216,10 @@ class GenerationService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_generation)
             .setContentTitle(if (cloud) runtimeString(R.string.generation_openrouter_notification) else runtimeString(R.string.generation_kokoro_notification))
-            .setContentText(if (finished == 0) runtimeString(R.string.generation_next_segment) else runtimeString(R.string.generation_completed_count, finished))
+            .setContentText(progress ?: runtimeString(R.string.generation_next_segment))
+            .apply {
+                if (finished > 0) setSubText(runtimeString(R.string.generation_completed_count, finished))
+            }
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
@@ -194,6 +245,9 @@ class GenerationService : Service() {
         private const val CHANNEL = "generation"
         private const val NOTIFICATION = 11
         private const val TAG = "PersonalRadio"
+        private const val WAKE_LOCK_TIMEOUT_MS = 600_000L
+        private const val WAKE_LOCK_RENEWAL_MS = 60_000L
+        private const val AUDIO_UPDATE_INTERVAL_MS = 1_000L
 
         fun start(context: Context, episodeId: String, cloudRecipe: String? = null, retry: Boolean = false) {
             context.startForegroundService(Intent(context, GenerationService::class.java)

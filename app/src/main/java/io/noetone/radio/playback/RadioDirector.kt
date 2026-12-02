@@ -27,6 +27,15 @@ internal class RadioDirector {
         previous = null
     }
 
+    fun restore(chapter: RadioChapter, playedChapterIds: Set<String>) {
+        played.clear()
+        played.addAll(playedChapterIds)
+        played.add(chapter.id)
+        previous = chapter
+    }
+
+    fun playedChapterIds(): Set<String> = played.toSet()
+
     fun next(episodes: List<Episode>, night: Boolean): Pick? {
         val prior = previous
         val next = episodes.asSequence().flatMap { it.readyForRadio.asSequence() }

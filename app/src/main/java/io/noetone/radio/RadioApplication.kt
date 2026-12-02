@@ -3,6 +3,7 @@ package io.noetone.radio
 import android.app.Application
 import io.noetone.radio.data.RadioRepository
 import io.noetone.radio.openrouter.OpenRouterStore
+import io.noetone.radio.playback.PlaybackBookmarks
 import io.noetone.radio.playback.PlaybackState
 import io.noetone.radio.speech.KokoroModelStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ class RadioApplication : Application() {
     val generation = MutableStateFlow(GenerationState())
     val generationLock = Mutex()
     val playback = MutableStateFlow(PlaybackState())
+    internal val playbackBookmarks by lazy { PlaybackBookmarks(this, repository) }
     private val queueRecovery = Mutex()
     private var queueRecovered = false
 
@@ -28,4 +30,8 @@ class RadioApplication : Application() {
     }
 }
 
-data class GenerationState(val episodeId: String? = null, val message: String? = null)
+data class GenerationState(
+    val episodeId: String? = null,
+    val message: String? = null,
+    val progressMessage: String? = null,
+)

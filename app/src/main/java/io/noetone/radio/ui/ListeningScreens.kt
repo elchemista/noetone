@@ -70,7 +70,8 @@ internal fun RadioPage(
     onListening: () -> Unit,
     onSkip: () -> Unit,
 ) {
-    val next = current ?: state.episodes.firstOrNull { it.radioReady }
+    val saved = state.episodes.firstOrNull { it.id == state.radioResumeEpisodeId }
+    val next = current ?: saved ?: state.episodes.firstOrNull { it.radioReady }
     val playing = current != null && state.isPlaying
     val segment = current?.segments?.firstOrNull { it.id == state.playingSegmentId }
     LazyColumn(
@@ -104,6 +105,7 @@ internal fun RadioPage(
                                 when {
                                     playing -> stringResource(R.string.ui_radio_playing_label)
                                     current != null -> stringResource(R.string.ui_radio_paused_label)
+                                    saved != null -> stringResource(R.string.ui_action_resume)
                                     else -> stringResource(R.string.ui_radio_ready_label)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
@@ -114,11 +116,13 @@ internal fun RadioPage(
                     StationDial(
                         playing = playing,
                         canPlay = next != null,
+                        canResume = current != null || saved != null,
                         onPlay = onPlay,
                         modifier = Modifier.widthIn(max = 245.dp).fillMaxWidth(.83f).aspectRatio(1f),
                     )
                     Text(
-                        state.playingLabel?.takeIf { current != null } ?: segment?.chapter ?: next?.title
+                        state.playingLabel?.takeIf { current != null } ?: segment?.chapter
+                            ?: state.radioResumeChapter?.takeIf { saved != null } ?: next?.title
                             ?: stringResource(R.string.ui_radio_no_chapter),
                         style = MaterialTheme.typography.headlineMedium,
                         textAlign = TextAlign.Center,
@@ -127,7 +131,7 @@ internal fun RadioPage(
                     Text(
                         when {
                             current != null -> state.playingVoice ?: current.narratorName.orEmpty()
-                            next?.narratorName != null -> next.narratorName
+                            next != null -> next.narratorName.orEmpty()
                             state.episodes.isEmpty() -> stringResource(R.string.ui_radio_import_hint)
                             else -> stringResource(R.string.ui_radio_generate_hint)
                         },
@@ -173,7 +177,10 @@ internal fun PodcastPage(
     onOpen: (String) -> Unit,
     onImport: () -> Unit,
 ) {
-    val current = state.episodes.firstOrNull { it.id == state.playingEpisodeId && !state.isRadioPlayback }
+    val current = state.episodes.firstOrNull {
+        it.id == state.playingEpisodeId && !state.isRadioPlayback && !state.playbackEnded
+    }
+    val continued = current ?: state.episodes.firstOrNull { it.id == state.lastPodcastEpisodeId && it.canResume }
     val term = query.trim()
     val episodes = state.episodes.filter {
         it.title.contains(term, ignoreCase = true) ||
@@ -191,15 +198,17 @@ internal fun PodcastPage(
                 EmptyLibrary(onImport)
             }
         } else {
-            if (current != null && query.isBlank()) {
+            if (continued != null && query.isBlank()) {
                 item {
                     Text(stringResource(R.string.ui_podcast_continue_listening), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(9.dp))
                     LibraryRow(
-                        current,
-                        onClick = { onOpen(current.id) },
+                        continued,
+                        onClick = { onOpen(continued.id) },
                         continueListening = true,
-                        remainingMs = (state.durationMs - state.positionMs).takeIf { current.allSegmentsReady && it > 0 },
+                        remainingMs = current?.let {
+                            (state.durationMs - state.positionMs).takeIf { remaining -> it.allSegmentsReady && remaining > 0 }
+                        } ?: continued.resumeRemainingMs,
                     )
                 }
             }
@@ -311,6 +320,7 @@ internal fun EpisodePage(
     val current = episode.id == state.playingEpisodeId && !state.isRadioPlayback
     val incomplete = episode.ready < episode.total
     val playing = current && state.isPlaying
+    val generatingOnPhone = state.generatingEpisodeId == episode.id
     val segmentsByChapter = remember(episode.segments) { episode.segments.groupBy { it.chapterId } }
     var pendingDeletion by remember { mutableStateOf<ChapterUi?>(null) }
     pendingDeletion?.let { chapter ->
@@ -340,7 +350,7 @@ internal fun EpisodePage(
                 SpeechLanguage.ITALIAN -> R.string.ui_language_italian
                 SpeechLanguage.ENGLISH -> R.string.ui_language_english
             }
-            Text(listOfNotNull(episode.narratorName, stringResource(language), episodeStatus(episode)).joinToString(" · "),
+            Text(listOfNotNull(episode.narratorName, stringResource(language), episodeStatus(episode, generatingOnPhone)).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium, color = Muted)
             if (episode.description.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
@@ -350,7 +360,13 @@ internal fun EpisodePage(
         if (episode.canPlay || current) {
             item {
                 Button(onClick = { onPlay(null) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (playing) stringResource(R.string.ui_action_pause) else if (current) stringResource(R.string.ui_action_resume) else stringResource(R.string.ui_action_play))
+                    Text(
+                        when {
+                            playing -> stringResource(R.string.ui_action_pause)
+                            episode.canResume || (current && !state.playbackEnded) -> stringResource(R.string.ui_action_resume)
+                            else -> stringResource(R.string.ui_action_play)
+                        }
+                    )
                 }
                 if (current) PlaybackTimeline(state, Modifier.padding(top = 11.dp))
                 TextButton(onClick = onListening) {
@@ -366,7 +382,7 @@ internal fun EpisodePage(
                     episode.ready > 0 -> stringResource(R.string.ui_action_generate_remaining)
                     else -> stringResource(R.string.ui_action_generate_audio)
                 }
-                if (state.generatingEpisodeId == episode.id) {
+                if (generatingOnPhone) {
                     OutlinedButton(onClick = onPauseGeneration, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.ui_action_pause_generation))
                     }
@@ -384,13 +400,14 @@ internal fun EpisodePage(
                         Text(if (state.openRouterModel == null) stringResource(R.string.ui_action_configure_openrouter) else stringResource(R.string.ui_action_generate_openrouter))
                     }
                 }
-                if (state.isGenerating) {
+                val progress = when {
+                    generatingOnPhone -> state.generationProgressMessage
+                    state.isGenerating && !episode.generationInProgress -> stringResource(R.string.ui_episode_other_generating)
+                    else -> null
+                }
+                if (progress != null) {
                     Text(
-                        if (state.generatingEpisodeId == episode.id) {
-                            stringResource(R.string.ui_episode_generating_progress, episode.ready, episode.total)
-                        } else {
-                            stringResource(R.string.ui_episode_other_generating)
-                        },
+                        progress,
                         color = Muted,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 6.dp),
@@ -494,9 +511,11 @@ internal fun PlaybackTimeline(state: RadioUiState, modifier: Modifier = Modifier
 }
 
 @Composable
-internal fun episodeStatus(episode: PodcastUi): String = when {
+internal fun episodeStatus(episode: PodcastUi, generatingOnPhone: Boolean = false): String = when {
     episode.allSegmentsReady && episode.durationMs > 0 -> clockText(episode.durationMs)
     episode.allSegmentsReady -> stringResource(R.string.ui_episode_ready)
+    generatingOnPhone || episode.generationInProgress ->
+        stringResource(R.string.ui_episode_generating_progress, episode.ready, episode.total)
     episode.failed > 0 -> pluralStringResource(R.plurals.ui_episode_retry_segments, episode.failed, episode.failed)
     episode.ready > 0 -> stringResource(R.string.ui_episode_segments_ready, episode.ready, episode.total)
     episode.estimatedDurationMs > 0 -> stringResource(R.string.ui_episode_estimated_pending, clockText(episode.estimatedDurationMs))

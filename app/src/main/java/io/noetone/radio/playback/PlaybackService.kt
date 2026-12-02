@@ -27,6 +27,7 @@ import io.noetone.radio.runtimeString
 import io.noetone.radio.data.Episode
 import io.noetone.radio.data.JobState
 import io.noetone.radio.data.Segment
+import io.noetone.radio.data.Transition
 import io.noetone.radio.speech.KokoroSpeechEngine
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -63,11 +64,16 @@ data class PlaybackState(
     val night: Boolean = false,
     val voice: String? = null,
     val label: String? = null,
+    val ended: Boolean = false,
+    val radioResumeEpisodeId: String? = null,
+    val radioResumeChapter: String? = null,
+    val lastPodcastEpisodeId: String? = null,
 )
 
 @UnstableApi
 class PlaybackService : MediaSessionService(), Player.Listener {
     private val app get() = application as RadioApplication
+    private val bookmarks get() = app.playbackBookmarks
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
@@ -85,9 +91,12 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private var lastSave: Long = 0
     private var error: String? = null
     private var playRequest: Job? = null
+    private var radioBookmark: RadioBookmark? = null
+    private var radioResumeChapter: RadioChapter? = null
 
     override fun onCreate() {
         super.onCreate()
+        radioBookmark = bookmarks.radio()
         player = ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
@@ -100,6 +109,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         scope.launch {
             app.repository.episodes.collect { updates ->
                 episodes = updates
+                updateRadioResumeChapter()
                 appendReadySegments()
             }
         }
@@ -107,7 +117,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             while (true) {
                 refreshState()
                 val now = SystemClock.elapsedRealtime()
-                if (player.isPlaying && now - lastSave >= 2_000) {
+                if (player.isPlaying && now - lastSave >= 1_000) {
                     lastSave = now
                     savePosition()
                 }
@@ -144,14 +154,11 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                     requestPlayback {
                         val episode = episodes.firstOrNull { it.id == id }
                             ?: app.repository.episodes.first().firstOrNull { it.id == id }
-                        if (episode != null) playEpisode(episode, args.getString(SEGMENT_ID), false)
+                        if (episode != null) playEpisode(episode, args.getString(SEGMENT_ID))
                         else reportError(runtimeString(R.string.playback_episode_unavailable))
                     }
                 }
-                PLAY_RADIO -> requestPlayback {
-                    director.restart()
-                    playNextRadio(explicit = true)
-                }
+                PLAY_RADIO -> requestPlayback { resumeRadio() }
                 SKIP_RADIO -> if (radioMode) requestPlayback { playNextRadio(explicit = true) }
                 STOP_CHAPTER -> stopChapter(args.getString(CHAPTER_ID))
                 SET_TIMER -> setTimer(args.getInt(MINUTES).takeIf { it in setOf(15, 30, 60, 120) })
@@ -165,6 +172,13 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     private fun stopChapter(chapterId: String?) {
         playRequest?.cancel()
         if (playlist.none { it.chapterId == chapterId }) return
+        savePosition()
+        if (radioMode && radioBookmark?.chapterId == chapterId) clearRadioBookmark()
+        stopPlayback()
+        setTimer(null)
+    }
+
+    private fun stopPlayback() {
         playingEpisodeId = null
         radioMode = false
         hostSegmentId = null
@@ -172,7 +186,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         player.pause()
         player.stop()
         player.clearMediaItems()
-        setTimer(null)
+        refreshState()
     }
 
     private fun requestPlayback(request: suspend () -> Unit) {
@@ -180,54 +194,83 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         playRequest = scope.launch { request() }
     }
 
-    private suspend fun playNextRadio(explicit: Boolean = false) {
+    private suspend fun resumeRadio() {
+        savePosition()?.join()
         val library = episodes.ifEmpty { app.repository.episodes.first() }
-        val pick = director.next(library, night)
+        val saved = radioBookmark
+        val chapter = library.radioChapter(saved)
+        if (saved == null || chapter == null) {
+            clearRadioBookmark()
+            playNextRadio(explicit = true, library = library)
+            return
+        }
+        val transition = library.asSequence().flatMap { it.transitions.asSequence() }.firstOrNull {
+            "host-${it.id}" == saved.segmentId && !it.pending && it.audioPath != null
+        }
+        val host = transition?.asHost(chapter)
+        val list = listOfNotNull(host) + chapter.segments
+        val index = list.indexOfFirst { it.id == saved.segmentId }.coerceAtLeast(0)
+        val segment = list[index]
+        val offset = if (segment.id == saved.segmentId) {
+            saved.positionMs.coerceIn(0L, (segment.durationMs - 1L).coerceAtLeast(0L))
+        } else 0L
+        director.restore(chapter, saved.playedChapterIds)
+        startPlaylist(chapter.episode, list, index, offset, radio = true, hostId = host?.id)
+    }
+
+    private suspend fun playNextRadio(explicit: Boolean = false, library: List<Episode>? = null) {
+        val available = library ?: episodes.ifEmpty { app.repository.episodes.first() }
+        val pick = director.next(available, night)
         if (pick == null) {
             if (explicit && !radioMode) reportError(runtimeString(R.string.playback_radio_requires_chapter))
             if (radioMode) {
-                player.pause()
+                clearRadioBookmark()
+                stopPlayback()
                 if (explicit) reportError(runtimeString(R.string.playback_radio_end))
             }
             return
         }
         val entry = pick.chapter
-        val host = pick.transition?.let {
-            Segment("host-${it.id}", runtimeString(R.string.playback_radio_transition), "", it.audioPath, it.durationMs, JobState.READY,
-                entry.id, entry.segments.first().chapterTitle, voiceId = it.voiceId,
-                generatedWithCloud = it.generatedWithCloud)
-        }
-        savePosition()
-        startPlaylist(entry.episode, listOfNotNull(host) + entry.segments, 0L, true, host?.id)
+        val host = pick.transition?.asHost(entry)
+        startPlaylist(entry.episode, listOfNotNull(host) + entry.segments, 0, 0L, radio = true, hostId = host?.id)
     }
 
-    private suspend fun playEpisode(episode: Episode, startId: String?, radio: Boolean) {
-        savePosition()
-        val saved = if (startId == null && !radio) app.repository.position(episode.id) else null
+    private suspend fun playEpisode(episode: Episode, startId: String?) {
+        savePosition()?.join()
+        val saved = if (startId == null) app.repository.position(episode.id) else null
+        val segments = episode.segments
         val requested = startId ?: saved?.segmentId
-        val firstIndex = episode.segments.indexOfFirst { it.id == requested && it.audioPath != null }.coerceAtLeast(0)
-        val list = episode.segments.drop(firstIndex).takeWhile { it.audioPath != null }
+        var index = segments.indexOfFirst { it.id == requested && it.audioPath != null }.coerceAtLeast(0)
+        val candidate = segments.getOrNull(index)
+        var offset = saved?.positionMs?.takeIf { candidate?.id == saved.segmentId } ?: 0L
+        if (candidate != null && candidate.durationMs > 0 && offset >= candidate.durationMs) {
+            when {
+                index == segments.lastIndex -> { index = 0; offset = 0L }
+                segments[index + 1].audioPath != null -> { index++; offset = 0L }
+                else -> offset = candidate.durationMs - 1L
+            }
+        }
+        val playlistStart = index - segments.take(index).takeLastWhile { it.audioPath != null }.size
+        val list = segments.drop(playlistStart).takeWhile { it.audioPath != null }
         if (list.isEmpty()) {
             reportError(runtimeString(R.string.playback_requires_audio))
             return
         }
-        val offset = saved?.positionMs?.takeIf {
-            saved.segmentId == list.first().id && it < list.first().durationMs - 250
-        } ?: 0L
-        startPlaylist(episode, list, offset, radio)
+        startPlaylist(episode, list, index - playlistStart, offset, radio = false)
     }
 
     private fun startPlaylist(
-        episode: Episode, list: List<Segment>, offset: Long, radio: Boolean, hostId: String? = null,
+        episode: Episode, list: List<Segment>, index: Int, offset: Long, radio: Boolean, hostId: String? = null,
     ) {
         playingEpisodeId = episode.id
         radioMode = radio
         hostSegmentId = hostId
         playlist = list
         error = null
-        player.setMediaItems(list.map { it.mediaItem(episode) }, 0, offset)
+        player.setMediaItems(list.map { it.mediaItem(episode) }, index, offset)
         player.prepare()
         player.play()
+        savePosition()
         refreshState()
     }
 
@@ -255,14 +298,20 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setAlbumTitle(episode.title).build())
         .build()
 
+    private fun Transition.asHost(chapter: RadioChapter): Segment =
+        Segment("host-$id", runtimeString(R.string.playback_radio_transition), "", audioPath, durationMs, JobState.READY,
+            chapter.id, chapter.segments.first().chapterTitle, voiceId = voiceId, generatedWithCloud = generatedWithCloud)
+
     override fun onEvents(player: Player, events: Player.Events) {
         refreshState()
-        if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-            scope.launch { savePosition() }
+        if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+            events.contains(Player.EVENT_POSITION_DISCONTINUITY) || player.playbackState == Player.STATE_ENDED
+        ) {
+            savePosition()
         }
         if (radioMode && player.playbackState == Player.STATE_ENDED && player.playWhenReady && !advancingRadio) {
             advancingRadio = true
-            scope.launch {
+            requestPlayback {
                 try { playNextRadio() } finally { advancingRadio = false }
             }
         }
@@ -272,11 +321,42 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         reportError(runtimeString(R.string.playback_segment_failed))
     }
 
-    private suspend fun savePosition() {
-        if (radioMode) return
-        val id = playingEpisodeId ?: return
-        val segment = player.currentMediaItem?.mediaId ?: return
-        app.repository.savePosition(id, segment, player.currentPosition.coerceAtLeast(0L))
+    private fun savePosition(): Job? {
+        val id = playingEpisodeId ?: return null
+        val segment = player.currentMediaItem?.mediaId ?: return null
+        val position = player.currentPosition.coerceAtLeast(0L)
+        if (radioMode) {
+            val chapter = playlist.firstOrNull()?.chapterId ?: return null
+            val saved = RadioBookmark(id, chapter, segment, position, director.playedChapterIds())
+            if (saved != radioBookmark) {
+                if (radioBookmark?.chapterId != chapter) radioResumeChapter = null
+                radioBookmark = saved
+                if (radioResumeChapter == null) updateRadioResumeChapter()
+                bookmarks.saveRadio(saved)
+            }
+            return null
+        }
+        val ended = player.playbackState == Player.STATE_ENDED
+        val finished = ended && episodes.firstOrNull { it.id == id }?.segments?.lastOrNull()?.id == segment
+        // Keep a bookmark at the boundary when the next Podcast segment has yet to be generated.
+        val offset = if (ended) maxOf(position, playlist.lastOrNull()?.durationMs ?: 0L) else position
+        return bookmarks.savePodcast(id, segment, offset, finished)
+    }
+
+    private fun List<Episode>.radioChapter(saved: RadioBookmark?): RadioChapter? =
+        saved?.let { bookmark ->
+            firstOrNull { it.id == bookmark.episodeId }?.readyForRadio?.firstOrNull { it.id == bookmark.chapterId }
+        }
+
+    private fun updateRadioResumeChapter() {
+        radioResumeChapter = episodes.radioChapter(radioBookmark)
+    }
+
+    private fun clearRadioBookmark() {
+        director.restart()
+        radioBookmark = null
+        radioResumeChapter = null
+        bookmarks.clearRadio()
     }
 
     private fun setTimer(minutes: Int?) {
@@ -325,6 +405,10 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             playlist.sumOf { it.durationMs }, player.playbackParameters.speed, timerMinutes, error, night,
             current?.let(::voiceLabel),
             current?.chapterTitle?.takeIf(String::isNotBlank),
+            ended = player.playbackState == Player.STATE_ENDED,
+            radioResumeEpisodeId = radioResumeChapter?.episode?.id,
+            radioResumeChapter = radioResumeChapter?.segments?.firstOrNull()?.chapterTitle,
+            lastPodcastEpisodeId = bookmarks.lastPodcastEpisodeId,
         )
     }
 
@@ -349,6 +433,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
 
     override fun onDestroy() {
+        savePosition()
         scope.cancel()
         session.release()
         player.release()

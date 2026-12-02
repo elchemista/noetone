@@ -5,6 +5,8 @@ const $ = id => document.getElementById(id);
 const pairForm = $('pair-form');
 const importForm = $('import-form');
 const generateForm = $('generate-form');
+const generationDetails = $('generation-details');
+const workerStallMs = 5 * 60_000;
 const messages = { pair: $('pair-message'), import: $('import-message'), generation: $('generation-message') };
 let language = navigator.language.toLowerCase().startsWith('en') ? 'en' : 'it';
 try {
@@ -217,20 +219,35 @@ function releaseWorker() {
   worker = undefined;
 }
 
-function requestWorker(action, signal, job) {
+function requestWorker(action, signal, job, onProgress) {
   signal.throwIfAborted();
   if (typeof Worker !== 'function') throw new Error(t('unsupportedBrowser'));
   worker ??= new Worker(new URL('./synthesis-worker.js', import.meta.url));
   const target = worker;
   const id = ++requestId;
   return new Promise((resolve, reject) => {
+    let timeout;
     function cleanup() {
+      clearTimeout(timeout);
       target.removeEventListener('message', onMessage);
       target.removeEventListener('error', onError);
       signal.removeEventListener('abort', onAbort);
     }
+    function scheduleTimeout() {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => {
+        cleanup();
+        releaseWorker();
+        reject(new DOMException(t(action === 'prepare' ? 'engineTimeout' : 'synthesisTimeout'), 'TimeoutError'));
+      }, workerStallMs);
+    }
     function onMessage({ data }) {
       if (data.requestId !== id) return;
+      if (typeof data.audioSeconds === 'number') {
+        scheduleTimeout();
+        onProgress?.(data.audioSeconds);
+        return;
+      }
       cleanup();
       if (data.error) reject(new Error(data.error));
       else resolve(data.wav);
@@ -248,11 +265,12 @@ function requestWorker(action, signal, job) {
     target.addEventListener('message', onMessage);
     target.addEventListener('error', onError);
     signal.addEventListener('abort', onAbort, { once: true });
+    scheduleTimeout();
     target.postMessage({ requestId: id, action, job, language });
   });
 }
 
-async function sendAudio(job, controller) {
+async function sendAudio(job, controller, onProgress) {
   const path = `/jobs/${encodeURIComponent(job.id)}`;
   const signal = controller.signal;
   let renewing = false;
@@ -268,7 +286,7 @@ async function sendAudio(job, controller) {
     }
   }, 15_000);
   try {
-    const audio = await requestWorker('synthesize', signal, job);
+    const audio = await requestWorker('synthesize', signal, job, onProgress);
     show('generation', t('uploading'));
     await api(`${path}/audio`, {
       method: 'PUT', body: audio, signal,
@@ -277,7 +295,8 @@ async function sendAudio(job, controller) {
   } catch (error) {
     await api(`${path}/fail`, {
       method: 'POST',
-      json: { attempt: job.attempt, retry: signal.aborted || error instanceof TypeError,
+      signal: AbortSignal.timeout(10_000),
+      json: { attempt: job.attempt, retry: signal.aborted || error instanceof TypeError || error.name === 'TimeoutError',
         message: t('jobFailed') },
     }).catch(() => {});
     throw error;
@@ -286,9 +305,27 @@ async function sendAudio(job, controller) {
   }
 }
 
+function formatDuration(seconds) {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
 async function generate(episodeId, retry = false) {
   const controller = new AbortController();
   const signal = controller.signal;
+  const started = performance.now();
+  let audioSeconds;
+  function renderDetails() {
+    const elapsed = formatDuration((performance.now() - started) / 1000);
+    generationDetails.textContent = t('progressDetails', elapsed, audioSeconds === undefined ? null : formatDuration(audioSeconds));
+  }
+  function onAudioProgress(duration) {
+    audioSeconds = duration;
+    renderDetails();
+  }
+  generationDetails.hidden = false;
+  renderDetails();
+  const detailTimer = setInterval(renderDetails, 1000);
   generation = controller;
   updateSelection();
   try {
@@ -304,8 +341,10 @@ async function generate(episodeId, retry = false) {
         return;
       }
       show('generation', t('generating', voiceNames[job.voiceId] ?? job.voiceId));
-      await sendAudio(job, controller);
+      onAudioProgress(0);
+      await sendAudio(job, controller, onAudioProgress);
       completed++;
+      onAudioProgress(undefined);
       await refreshEpisodes(episodeId);
     }
     signal.throwIfAborted();
@@ -313,6 +352,8 @@ async function generate(episodeId, retry = false) {
     const aborted = error?.name === 'AbortError';
     show('generation', aborted ? t('stopped') : error.message, !aborted);
   } finally {
+    clearInterval(detailTimer);
+    generationDetails.hidden = true;
     generation = undefined;
     updateSelection();
     if (token) await refreshEpisodes(episodeId).catch(() => {});

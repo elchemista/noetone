@@ -19,6 +19,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
@@ -336,6 +337,12 @@ class RadioRepository internal constructor(
 
     suspend fun position(episodeId: String): PlaybackPosition? =
         dao.position(episodeId)?.let { PlaybackPosition(it.segmentId, it.positionMs) }
+
+    val positions: Flow<Map<String, PlaybackPosition>> = dao.observePositions().map { rows ->
+        rows.associate { it.episodeId to PlaybackPosition(it.segmentId, it.positionMs) }
+    }
+
+    suspend fun clearPosition(episodeId: String) = dao.clearPosition(episodeId)
 
     suspend fun savePosition(episodeId: String, segmentId: String, positionMs: Long) {
         database.withTransaction {
