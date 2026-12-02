@@ -1,0 +1,12 @@
+Kokoro-82M
+
+Kokoro-82M weights by hexgrad, trained by @rzvzn. The model uses StyleTTS 2 and ISTFTNet by Li et al. The LiteRT Community converted the model for MediaPipe and LiteRT-LM. The original weights and converted bundle are licensed under Apache License 2.0. Personal Radio distributes the converted bundle without changes.
+
+Upstream weights: https://huggingface.co/hexgrad/Kokoro-82M
+Bundle: https://huggingface.co/litert-community/Kokoro-82M/tree/bf1c2405642aa310bd210205c22d3ae1abc253fb
+Apache License 2.0: Apache-2.0.txt
+
+The bundle's model card credits the following upstream lexicons.
+English: Misaki (Apache-2.0), https://github.com/hexgrad/misaki
+Japanese: unidic-lite (BSD), https://github.com/polm/unidic-lite
+Chinese: jieba and pypinyin (MIT), https://github.com/fxsjy/jieba and https://github.com/mozillazg/python-pinyin

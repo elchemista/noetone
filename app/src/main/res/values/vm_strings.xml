@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vm_pause_before_delete">Metti in pausa la riproduzione e riprova.</string>
+    <string name="vm_chapter_deleted">Capitolo eliminato.</string>
+    <string name="vm_prompt_title">Prompt Personal Radio</string>
+    <string name="vm_prompt_copied">Prompt e schema copiati.</string>
+    <string name="vm_kokoro_ready">Kokoro è pronto per la sintesi offline.</string>
+    <string name="vm_kokoro_setup_failed">Installazione del modello non riuscita.</string>
+    <string name="vm_openrouter_settings">Configura OpenRouter nelle impostazioni.</string>
+    <string name="vm_kokoro_settings">Installa Kokoro dalle impostazioni audio.</string>
+    <string name="vm_pause_before_generating">Sospendi la generazione in corso per cambiare episodio.</string>
+    <string name="vm_action_failed">Operazione non riuscita.</string>
+</resources>

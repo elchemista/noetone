@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "language": "en",
+  "episode": {
+    "id": "relazioni-e-sistemi",
+    "title": "The nature of relationships",
+    "description": "A short example about connections in a system.",
+    "tags": ["systems", "relationships"],
+    "narrator_voice": "af_heart",
+    "host_voice": "am_adam"
+  },
+  "chapters": [
+    {
+      "id": "reti",
+      "order": 1,
+      "title": "How a network learns",
+      "summary": "Why relationships matter in a network.",
+      "tags": ["networks", "relationships"],
+      "complexity": 2,
+      "calmness": 4,
+      "radio_eligible": true,
+      "segments": [
+        {
+          "id": "reti-01",
+          "order": 1,
+          "text": "A network changes when its connections change."
+        }
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "id": "introduzione",
+      "from": null,
+      "to": null,
+      "role": "host",
+      "text": "Welcome to Personal Radio."
+    }
+  ],
+  "sources": []
+}

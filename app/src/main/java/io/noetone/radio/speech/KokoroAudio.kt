@@ -1,10 +1,12 @@
 package io.noetone.radio.speech
 
+import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import io.noetone.radio.R
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.Closeable
@@ -20,7 +22,7 @@ import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-internal class PcmSegmentWriter(destination: File) : Closeable {
+internal class PcmSegmentWriter(destination: File, private val context: Context) : Closeable {
     private val output = destination.outputStream().buffered()
     private val buffer = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
     private var sampleCount = 0L
@@ -29,7 +31,7 @@ internal class PcmSegmentWriter(destination: File) : Closeable {
 
     fun write(samples: FloatArray) {
         for (sample in samples) {
-            if (!sample.isFinite()) throw IOException("Il modello ha restituito audio non valido.")
+            if (!sample.isFinite()) throw IOException(context.getString(R.string.kokoro_invalid_audio))
             val bounded = sample.coerceIn(-1f, 1f).toDouble()
             peak = maxOf(peak, abs(bounded))
             energy += bounded * bounded
@@ -40,7 +42,7 @@ internal class PcmSegmentWriter(destination: File) : Closeable {
     }
 
     fun finish(pauseMillis: Int): Double {
-        if (sampleCount == 0L || peak < 0.001) throw IOException("Il modello ha restituito audio vuoto.")
+        if (sampleCount == 0L || peak < 0.001) throw IOException(context.getString(R.string.kokoro_empty_audio))
         flush()
         val rms = sqrt(energy / sampleCount)
         val gain = min((0.1 / rms).coerceIn(0.25, 2.0), 0.89 / peak)
@@ -70,8 +72,8 @@ internal object KokoroAudio {
     private const val BUFFER_SIZE = 8192
     private val codecStall = 15.seconds
 
-    suspend fun encode(pcm: File, destination: File, gain: Double): Long {
-        require(!destination.exists()) { "La destinazione audio esiste già." }
+    suspend fun encode(pcm: File, destination: File, gain: Double, context: Context): Long {
+        require(!destination.exists()) { context.getString(R.string.kokoro_audio_destination_exists) }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         var completed = false
         try {
@@ -84,12 +86,12 @@ internal object KokoroAudio {
             codec.start()
             val muxer = MediaMuxer(destination.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             try {
-                encodeSamples(pcm, codec, muxer, gain)
+                encodeSamples(pcm, codec, muxer, gain, context)
                 muxer.stop()
             } finally {
                 runCatching { muxer.release() }
             }
-            val duration = mediaDuration(destination)
+            val duration = mediaDuration(destination, context)
             completed = true
             return duration
         } finally {
@@ -103,6 +105,7 @@ internal object KokoroAudio {
         codec: MediaCodec,
         muxer: MediaMuxer,
         gain: Double,
+        context: Context,
     ) {
         val bytes = ByteArray(BUFFER_SIZE)
         val source = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -110,7 +113,7 @@ internal object KokoroAudio {
         var track = -1
         var sampleCount = 0L
         var remainingBytes = pcm.length()
-        check(remainingBytes > 0 && remainingBytes % Short.SIZE_BYTES == 0L) { "Audio PCM incompleto." }
+        check(remainingBytes > 0 && remainingBytes % Short.SIZE_BYTES == 0L) { context.getString(R.string.kokoro_incomplete_pcm) }
         var inputEnded = false
         var outputEnded = false
         var lastProgress = TimeSource.Monotonic.markNow()
@@ -123,7 +126,7 @@ internal object KokoroAudio {
                         val output = checkNotNull(codec.getInputBuffer(index)).order(ByteOrder.LITTLE_ENDIAN)
                         output.clear()
                         val capacity = min(bytes.size, output.remaining()) and -2
-                        check(capacity >= Short.SIZE_BYTES) { "Buffer del codec AAC non valido." }
+                        check(capacity >= Short.SIZE_BYTES) { context.getString(R.string.kokoro_invalid_aac_buffer) }
                         val count = min(remainingBytes, capacity.toLong()).toInt()
                         val presentationUs = sampleCount * 1_000_000L / SAMPLE_RATE
                         if (count == 0) {
@@ -151,7 +154,7 @@ internal object KokoroAudio {
                 } else if (index >= 0) {
                     val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     if (!isConfig && info.size > 0) {
-                        check(track >= 0) { "Traccia AAC non inizializzata." }
+                        check(track >= 0) { context.getString(R.string.kokoro_aac_track_uninitialized) }
                         val output = checkNotNull(codec.getOutputBuffer(index))
                         muxer.writeSampleData(track, output, info)
                     }
@@ -159,26 +162,26 @@ internal object KokoroAudio {
                     codec.releaseOutputBuffer(index, false)
                     lastProgress = TimeSource.Monotonic.markNow()
                 }
-                if (lastProgress.elapsedNow() > codecStall) throw IOException("Codifica audio interrotta.")
+                if (lastProgress.elapsedNow() > codecStall) throw IOException(context.getString(R.string.kokoro_audio_encoding_interrupted))
             }
         }
     }
 
-    private fun mediaDuration(file: File): Long {
+    private fun mediaDuration(file: File, context: Context): Long {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)
-            if (extractor.trackCount != 1) throw IOException("Il file audio è incompleto.")
+            if (extractor.trackCount != 1) throw IOException(context.getString(R.string.kokoro_incomplete_audio_file))
             val format = extractor.getTrackFormat(0)
             if (format.getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_AUDIO_AAC ||
                 format.getInteger(MediaFormat.KEY_SAMPLE_RATE) != SAMPLE_RATE ||
                 format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) != 1
             ) {
-                throw IOException("Il file audio generato non è compatibile.")
+                throw IOException(context.getString(R.string.kokoro_incompatible_audio_file))
             }
             extractor.selectTrack(0)
             val durationMs = format.getLong(MediaFormat.KEY_DURATION) / 1000
-            if (extractor.sampleTime < 0 || durationMs <= 0) throw IOException("Il file audio è vuoto.")
+            if (extractor.sampleTime < 0 || durationMs <= 0) throw IOException(context.getString(R.string.kokoro_empty_audio_file))
             return durationMs
         } finally {
             extractor.release()

@@ -1,6 +1,11 @@
 package io.noetone.radio.ui
 
+import io.noetone.radio.speech.SpeechLanguage
+import io.noetone.radio.studio.StudioState
+
 data class RadioUiState(
+    val appLanguage: String = "it",
+    val speechLanguage: SpeechLanguage = SpeechLanguage.ITALIAN,
     val episodes: List<PodcastUi> = emptyList(),
     val selectedEpisodeId: String? = null,
     val importSequence: Int = 0,
@@ -16,6 +21,7 @@ data class RadioUiState(
     val timerMinutes: Int? = null,
     val nightMode: Boolean = false,
     val modelInstalled: Boolean = false,
+    val modelBundled: Boolean = false,
     val modelInstalling: Boolean = false,
     val modelProgress: Float? = null,
     val modelMessage: String? = null,
@@ -25,6 +31,10 @@ data class RadioUiState(
     val generatingEpisodeId: String? = null,
     val message: String? = null,
     val revisionMessage: String? = null,
+    val studio: StudioState = StudioState(),
+    val openRouterModel: String? = null,
+    val openRouterRecipeKey: String? = null,
+    val openRouterPrice: String? = null,
 )
 
 data class PodcastUi(
@@ -32,6 +42,7 @@ data class PodcastUi(
     val title: String,
     val description: String = "",
     val segments: List<SegmentUi> = emptyList(),
+    val chapters: List<ChapterUi> = emptyList(),
     val ready: Int = 0,
     val total: Int = 0,
     val failed: Int = 0,
@@ -39,6 +50,7 @@ data class PodcastUi(
     val durationMs: Long = 0,
     val radioReady: Boolean = false,
     val narratorName: String? = null,
+    val language: SpeechLanguage = SpeechLanguage.ITALIAN,
 ) {
     val canPlay: Boolean get() = segments.firstOrNull()?.ready ?: (ready > 0)
     val allSegmentsReady: Boolean get() = total > 0 && ready == total
@@ -50,13 +62,17 @@ data class SegmentUi(
     val ready: Boolean,
     val durationMs: Long = 0,
     val chapter: String? = null,
+    val chapterId: String? = null,
 )
 
+data class ChapterUi(val id: String, val title: String)
+
 sealed interface RadioAction {
-    data object PickContent : RadioAction
-    data object CopyEditorialPrompt : RadioAction
+    data class PickContent(val language: SpeechLanguage) : RadioAction
+    data class CopyEditorialPrompt(val language: SpeechLanguage) : RadioAction
     data object PickModel : RadioAction
-    data object DownloadModel : RadioAction
+    data object PrepareModel : RadioAction
+    data class ImportExample(val language: SpeechLanguage) : RadioAction
     data object PlayRadio : RadioAction
     data object SkipRadio : RadioAction
     data object TogglePlayback : RadioAction
@@ -64,11 +80,22 @@ sealed interface RadioAction {
     data object DismissMessage : RadioAction
     data object ConfirmRevision : RadioAction
     data object CancelRevision : RadioAction
-    data class ImportText(val title: String, val text: String, val radioEligible: Boolean = false) : RadioAction
+    data object StartStudio : RadioAction
+    data object StopStudio : RadioAction
+    data class SetAppLanguage(val tag: String) : RadioAction
+    data class SetSpeechLanguage(val language: SpeechLanguage) : RadioAction
+    data class ImportText(
+        val title: String,
+        val text: String,
+        val radioEligible: Boolean = false,
+        val language: SpeechLanguage = SpeechLanguage.ITALIAN,
+    ) : RadioAction
     data class SelectEpisode(val id: String) : RadioAction
     data class Play(val id: String, val segmentId: String? = null) : RadioAction
     data class Generate(val id: String) : RadioAction
     data class Retry(val id: String) : RadioAction
+    data class GenerateCloud(val id: String, val recipeKey: String) : RadioAction
+    data class DeleteChapter(val episodeId: String, val chapterId: String) : RadioAction
     data class SetSpeed(val speed: Float) : RadioAction
     data class SetTimer(val minutes: Int?) : RadioAction
     data class SetNight(val enabled: Boolean) : RadioAction

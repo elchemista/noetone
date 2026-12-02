@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Personal Radio Studio</title>
+  <script type="module" src="/src/studio.js"></script>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <h1>Personal Radio Studio</h1>
+      <p class="connection" id="connection">In attesa di associazione</p>
+      <label class="locale-control" for="ui-language">
+        <span data-i18n="interfaceLanguage">Lingua interfaccia</span>
+        <select id="ui-language">
+          <option value="it">Italiano</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+    </header>
+    <section class="panel pairing" id="pairing" aria-labelledby="pair-title">
+      <h2 id="pair-title" data-i18n="pair">Associa il computer</h2>
+      <p data-i18n="pairHelp">Inserisci il codice mostrato in Studio LAN sull’app Android.</p>
+      <form id="pair-form">
+        <label for="code" data-i18n="code">Codice</label>
+        <div class="row">
+          <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <button type="submit" data-i18n="connect">Connetti</button>
+        </div>
+      </form>
+      <p id="pair-message" role="status" aria-live="polite"></p>
+    </section>
+    <div id="workspace" class="workspace" hidden>
+      <section class="panel" aria-labelledby="import-title">
+        <h2 id="import-title" data-i18n="importTitle">Importa contenuto</h2>
+        <form id="import-form">
+          <label for="file" data-i18n="file">File di testo, audio o pacchetto JSON</label>
+          <input id="file" type="file" accept=".json,.txt,.md,application/json,text/plain,text/markdown,audio/*">
+          <label for="format" data-i18n="format">Formato</label>
+          <select id="format">
+            <option value="text" data-i18n="plainText">Testo</option>
+            <option value="json" data-i18n="json">Pacchetto JSON</option>
+            <option value="audio" data-i18n="audio">File audio</option>
+          </select>
+          <div id="plain-title">
+            <label for="title" data-i18n="episodeTitle">Titolo dell’episodio</label>
+            <input id="title" maxlength="160" placeholder="Facoltativo" data-i18n-placeholder="optional">
+          </div>
+          <div id="plain-language">
+            <label for="speech-language" data-i18n="speechLanguage">Lingua della voce</label>
+            <select id="speech-language">
+              <option value="it">Italiano · Sara, Nicola</option>
+              <option value="en">English (US) · Heart, Adam</option>
+            </select>
+          </div>
+          <div id="text-content">
+            <label for="text" data-i18n="content">Contenuto</label>
+            <textarea id="text" rows="9" placeholder="Incolla il testo o il pacchetto JSON" data-i18n-placeholder="paste" required></textarea>
+          </div>
+          <label id="plain-radio" class="check"><input type="checkbox" id="radio-eligible"> <span data-i18n="radioEligible">Usa anche in Radio</span></label>
+          <div class="row import-actions">
+            <button type="submit" data-i18n="send">Invia al telefono</button>
+            <button id="replace" class="secondary" type="button" data-i18n="revision" hidden>Importa revisione</button>
+          </div>
+        </form>
+        <p id="import-message" role="status" aria-live="polite"></p>
+      </section>
+      <section class="panel" aria-labelledby="generation-title">
+        <h2 id="generation-title" data-i18n="generateTitle">Genera sul computer</h2>
+        <p data-i18n="generateHelp">Kokoro sintetizza italiano e inglese nel browser. Al primo avvio carica il modello dal telefono sulla rete locale.</p>
+        <form id="generate-form">
+          <label for="episode" data-i18n="episode">Episodio</label>
+          <select id="episode" required></select>
+          <output id="episode-progress" aria-live="polite"></output>
+          <div class="row actions">
+            <button type="submit" id="generate" data-i18n="generate">Genera in questo browser</button>
+            <button type="button" id="retry" class="secondary" data-i18n="retry" hidden>Riprova segmenti</button>
+            <button type="button" id="stop" class="secondary" data-i18n="stop" disabled>Ferma</button>
+            <button type="button" id="refresh" class="secondary" data-i18n="refresh">Aggiorna</button>
+          </div>
+        </form>
+        <p id="generation-message" role="status" aria-live="polite"></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

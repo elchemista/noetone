@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.noetone.radio.R
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -184,7 +186,7 @@ internal fun StationDial(
             }
         }
         if (canPlay) {
-            PlayControl(playing, if (playing) "Metti in pausa la radio" else "Ascolta la radio", onPlay, 72.dp)
+            PlayControl(playing, if (playing) stringResource(R.string.ui_action_pause_radio) else stringResource(R.string.ui_action_play_radio), onPlay, 72.dp)
         } else {
             Box(
                 Modifier.size(62.dp).background(Color(0xFF342F21), CircleShape),

@@ -1,9 +1,11 @@
 package io.noetone.radio
 
+import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.provider.OpenableColumns
+import io.noetone.radio.speech.SpeechLanguage
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -15,9 +17,20 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal class ContentFileImporter(private val app: RadioApplication) {
-    suspend fun import(uri: Uri, replaceConflicts: Boolean = false): String = withContext(Dispatchers.IO) {
-        require(uri.scheme == "content") { "Seleziona un file con il gestore documenti Android." }
+internal class ContentFileImporter(
+    private val app: RadioApplication,
+    private val requestContext: Context? = null,
+) {
+    private val messages get() = requestContext ?: localizedContext(app)
+
+    private fun message(resource: Int): String = messages.getString(resource)
+
+    suspend fun import(
+        uri: Uri,
+        replaceConflicts: Boolean = false,
+        language: SpeechLanguage = SpeechLanguage.ITALIAN,
+    ): String = withContext(Dispatchers.IO) {
+        require(uri.scheme == "content") { message(R.string.import_android_picker_required) }
         val resolver = app.contentResolver
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
@@ -32,15 +45,15 @@ internal class ContentFileImporter(private val app: RadioApplication) {
                 val contents = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(buffer.toByteArray()))
                     .toString().removePrefix("\uFEFF")
                 if (name.endsWith(".json", true) || mime == "application/json") {
-                    app.repository.importJson(contents, replaceConflicts)
+                    app.repository.importJson(contents, replaceConflicts, messageContext = messages)
                 } else {
-                    app.repository.importText(title, contents)
+                    app.repository.importText(title, contents, language = language, messageContext = messages)
                 }
             }
-        } ?: error("Impossibile leggere il file selezionato.")
+        } ?: error(message(R.string.import_file_unreadable))
     }
 
-    private suspend fun importAudio(input: InputStream, title: String, name: String): String {
+    internal suspend fun importAudio(input: InputStream, title: String, name: String): String {
         val directory = File(app.filesDir, "audio").apply { mkdirs() }
         val extension = name.substringAfterLast('.').lowercase().takeIf { it in audioExtensions } ?: "audio"
         val file = File(directory, "import-${UUID.randomUUID()}.$extension")
@@ -52,7 +65,7 @@ internal class ContentFileImporter(private val app: RadioApplication) {
             }
             val length = durationMs(file)
             return withContext(NonCancellable) {
-                app.repository.importAudio(title, file.absolutePath, length).also { saved = true }
+                app.repository.importAudio(title, file.absolutePath, length, messageContext = messages).also { saved = true }
             }
         } finally {
             if (!saved) file.delete()
@@ -75,7 +88,7 @@ internal class ContentFileImporter(private val app: RadioApplication) {
         } finally {
             extractor.release()
         }
-        error("Questo file non contiene una traccia audio leggibile con durata valida.")
+        error(message(R.string.import_audio_track_unreadable))
     }
 
     private suspend fun copy(input: InputStream, output: OutputStream, limit: Long) {
@@ -86,7 +99,7 @@ internal class ContentFileImporter(private val app: RadioApplication) {
             val count = input.read(bytes)
             if (count < 0) break
             total += count
-            check(total <= limit) { "Il file è troppo grande per l'importazione." }
+            check(total <= limit) { message(R.string.import_file_too_large) }
             output.write(bytes, 0, count)
         }
     }

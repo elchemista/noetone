@@ -1,6 +1,7 @@
 package io.noetone.radio.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,25 +47,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.noetone.radio.R
+import io.noetone.radio.speech.SpeechLanguage
 
-private enum class LibraryTab(val label: String) {
-    Radio("Radio"),
-    Podcast("Podcast"),
+private enum class LibraryTab(@StringRes val label: Int) {
+    Radio(R.string.ui_brand_radio),
+    Podcast(R.string.ui_brand_podcast),
 }
 
-private enum class Section(val title: String) {
-    Import("Importa contenuto"),
-    Queue("Coda di generazione"),
-    Model("Impostazioni audio"),
-    Listening("Opzioni di ascolto"),
+private enum class Section(@StringRes val title: Int) {
+    Import(R.string.ui_action_import_content),
+    Queue(R.string.ui_section_queue),
+    Model(R.string.ui_section_audio),
+    OpenRouter(R.string.ui_brand_openrouter),
+    Studio(R.string.ui_section_studio),
+    Listening(R.string.ui_section_listening),
+    Language(R.string.ui_section_language),
 }
 
 @Composable
-fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
+fun RadioApp(
+    state: RadioUiState,
+    onAction: (RadioAction) -> Unit,
+    showIntroduction: Boolean,
+    onIntroductionDismiss: () -> Unit,
+    openRouterSettings: @Composable () -> Unit,
+) {
     RadioTheme {
+        var introductionOpen by rememberSaveable { mutableStateOf(showIntroduction) }
         var tab by rememberSaveable { mutableStateOf(LibraryTab.Radio) }
         var section by rememberSaveable { mutableStateOf<Section?>(null) }
         var episodeId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -73,12 +87,27 @@ fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
         var search by rememberSaveable { mutableStateOf("") }
         var draftTitle by remember { mutableStateOf("") }
         var draftText by remember { mutableStateOf("") }
+        var draftSpeechLanguage by rememberSaveable { mutableStateOf<SpeechLanguage?>(null) }
         var radioEligible by rememberSaveable { mutableStateOf(false) }
+        var cloudEpisode by remember { mutableStateOf<String?>(null) }
         val snackbar = remember { SnackbarHostState() }
         val keyboard = LocalSoftwareKeyboardController.current
         val episode = state.episodes.firstOrNull { it.id == episodeId }
         val current = state.episodes.firstOrNull { it.id == state.playingEpisodeId }
         val viewingEpisode = tab == LibraryTab.Podcast && episode != null
+        val speechLanguage = draftSpeechLanguage ?: state.speechLanguage
+
+        if (introductionOpen) {
+            OnboardingScreen(
+                appLanguage = state.appLanguage,
+                onChangeLanguage = { onAction(RadioAction.SetAppLanguage(it)) },
+                onDismiss = {
+                    onIntroductionDismiss()
+                    introductionOpen = false
+                },
+            )
+            return@RadioTheme
+        }
 
         LaunchedEffect(state.selectedEpisodeId, state.importSequence) {
             val selected = state.selectedEpisodeId
@@ -91,6 +120,7 @@ fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
                     keyboard?.hide()
                     draftTitle = ""
                     draftText = ""
+                    draftSpeechLanguage = null
                     radioEligible = false
                     section = null
                 }
@@ -112,6 +142,14 @@ fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
             onAction(RadioAction.SelectEpisode(id))
         }
 
+        fun openPodcastLibrary() {
+            keyboard?.hide()
+            search = ""
+            episodeId = null
+            tab = LibraryTab.Podcast
+            section = null
+        }
+
         fun generate(item: PodcastUi, retry: Boolean = false) {
             if (state.modelInstalled) {
                 onAction(if (retry) RadioAction.Retry(item.id) else RadioAction.Generate(item.id))
@@ -126,31 +164,59 @@ fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
         state.revisionMessage?.let { conflict ->
             AlertDialog(
                 onDismissRequest = { onAction(RadioAction.CancelRevision) },
-                title = { Text("Revisione del contenuto") },
+                title = { Text(stringResource(R.string.ui_dialog_revision)) },
                 text = { Text(conflict) },
                 confirmButton = {
                     TextButton(onClick = { onAction(RadioAction.ConfirmRevision) }) {
-                        Text("Importa revisione")
+                        Text(stringResource(R.string.ui_action_import_revision))
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { onAction(RadioAction.CancelRevision) }) {
-                        Text("Mantieni versione")
+                        Text(stringResource(R.string.ui_action_keep_revision))
                     }
                 },
+            )
+        }
+        val cloudModel = state.openRouterModel
+        val cloudRecipe = state.openRouterRecipeKey
+        val cloudTarget = cloudEpisode
+        if (cloudTarget != null && cloudModel != null && cloudRecipe != null) {
+            AlertDialog(
+                onDismissRequest = { cloudEpisode = null },
+                title = { Text(stringResource(R.string.ui_dialog_cloud_title)) },
+                text = {
+                    Text(listOfNotNull(
+                        stringResource(R.string.ui_dialog_cloud_message, cloudModel),
+                        state.openRouterPrice,
+                        stringResource(R.string.ui_dialog_cloud_cost),
+                    ).joinToString("\n\n"))
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        cloudEpisode = null
+                        onAction(RadioAction.GenerateCloud(cloudTarget, cloudRecipe))
+                    }) { Text(stringResource(R.string.ui_action_generate_openrouter)) }
+                },
+                dismissButton = { TextButton(onClick = { cloudEpisode = null }) { Text(stringResource(R.string.ui_action_cancel)) } },
             )
         }
 
         Scaffold(
             containerColor = Ink,
             topBar = {
+                val currentSection = section
                 when {
-                    section != null -> AppHeader(section?.title, onBack = { section = null })
-                    viewingEpisode -> AppHeader("Episodio", onBack = { episodeId = null })
+                    currentSection != null -> AppHeader(stringResource(currentSection.title), onBack = { section = null })
+                    viewingEpisode -> AppHeader(stringResource(R.string.ui_section_episode), onBack = { episodeId = null })
                     else -> AppHeader(
                         onImport = { section = Section.Import },
+                        onStudio = { section = Section.Studio },
                         onQueue = { section = Section.Queue },
                         onModel = { section = Section.Model },
+                        onOpenRouter = { section = Section.OpenRouter },
+                        onLanguage = { section = Section.Language },
+                        onIntroduction = { introductionOpen = true },
                     )
                 }
             },
@@ -183,13 +249,23 @@ fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
                             title = draftTitle,
                             text = draftText,
                             radioEligible = radioEligible,
+                            speechLanguage = speechLanguage,
                             onTitle = { draftTitle = it },
                             onText = { draftText = it },
                             onRadioEligible = { radioEligible = it },
-                            onPickFile = { onAction(RadioAction.PickContent) },
-                            onCopyPrompt = { onAction(RadioAction.CopyEditorialPrompt) },
+                            onSpeechLanguage = { draftSpeechLanguage = it },
+                            onPickFile = { onAction(RadioAction.PickContent(speechLanguage)) },
+                            onLoadExample = { onAction(RadioAction.ImportExample(speechLanguage)) },
+                            onCopyPrompt = { onAction(RadioAction.CopyEditorialPrompt(speechLanguage)) },
                             onImport = {
-                                onAction(RadioAction.ImportText(draftTitle.trim(), draftText, radioEligible))
+                                onAction(
+                                    RadioAction.ImportText(
+                                        draftTitle.trim(),
+                                        draftText,
+                                        radioEligible,
+                                        speechLanguage,
+                                    )
+                                )
                             },
                         )
                         Section.Queue -> QueuePage(
@@ -200,10 +276,22 @@ fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
                         )
                         Section.Model -> ModelPage(
                             state,
-                            onDownload = { onAction(RadioAction.DownloadModel) },
+                            onPrepare = { onAction(RadioAction.PrepareModel) },
                             onPick = { onAction(RadioAction.PickModel) },
+                            onOpenRouter = { section = Section.OpenRouter },
+                            onLanguage = { section = Section.Language },
+                        )
+                        Section.OpenRouter -> openRouterSettings()
+                        Section.Studio -> StudioPage(
+                            state = state.studio,
+                            episodes = state.episodes,
+                            onStart = { onAction(RadioAction.StartStudio) },
+                            onStop = { onAction(RadioAction.StopStudio) },
+                            onOpenEpisode = ::openEpisode,
+                            onOpenPodcast = ::openPodcastLibrary,
                         )
                         Section.Listening -> ListeningPage(state, onAction)
+                        Section.Language -> LanguagePage(state, onAction)
                         null -> when (tab) {
                             LibraryTab.Radio -> RadioPage(
                                 state = state,
@@ -215,7 +303,7 @@ fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
                                     )
                                 },
                                 onImport = { section = Section.Import },
-                                onLibrary = { tab = LibraryTab.Podcast },
+                                onLibrary = ::openPodcastLibrary,
                                 onListening = { section = Section.Listening },
                                 onSkip = { onAction(RadioAction.SkipRadio) },
                             )
@@ -233,6 +321,11 @@ fun RadioApp(state: RadioUiState, onAction: (RadioAction) -> Unit) {
                                         )
                                     },
                                     onGenerate = { generate(episode, retry = episode.failed > 0) },
+                                    onGenerateCloud = {
+                                        if (state.openRouterModel == null) section = Section.OpenRouter
+                                        else cloudEpisode = episode.id
+                                    },
+                                    onDeleteChapter = { onAction(RadioAction.DeleteChapter(episode.id, it)) },
                                     onPauseGeneration = { onAction(RadioAction.PauseGeneration) },
                                     onListening = { section = Section.Listening },
                                 )
@@ -258,10 +351,15 @@ private fun AppHeader(
     title: String? = null,
     onBack: (() -> Unit)? = null,
     onImport: (() -> Unit)? = null,
+    onStudio: (() -> Unit)? = null,
     onQueue: (() -> Unit)? = null,
     onModel: (() -> Unit)? = null,
+    onOpenRouter: (() -> Unit)? = null,
+    onLanguage: (() -> Unit)? = null,
+    onIntroduction: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var addOpen by remember { mutableStateOf(false) }
     Surface(color = Ink, modifier = Modifier.statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
@@ -270,7 +368,7 @@ private fun AppHeader(
         ) {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.ui_action_back))
                 }
             } else {
                 Box(Modifier.size(38.dp).background(PanelHigh, CircleShape), contentAlignment = Alignment.Center) {
@@ -278,32 +376,62 @@ private fun AppHeader(
                 }
             }
             Text(
-                title ?: "Personal Radio",
+                title ?: stringResource(R.string.ui_brand_app),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (onImport != null) {
-                IconButton(onClick = onImport) {
-                    Icon(Icons.Default.Add, contentDescription = "Importa contenuto", tint = Gold)
+            if (onImport != null && onStudio != null) {
+                Box {
+                    IconButton(onClick = { addOpen = true }) {
+                        Icon(Icons.Default.Add, contentDescription = stringResource(R.string.ui_action_add_content), tint = Gold)
+                    }
+                    DropdownMenu(expanded = addOpen, onDismissRequest = { addOpen = false }) {
+                        DropdownMenuItem(text = { Text(stringResource(Section.Import.title)) }, onClick = {
+                            addOpen = false
+                            onImport()
+                        })
+                        DropdownMenuItem(text = { Text(stringResource(Section.Studio.title)) }, onClick = {
+                            addOpen = false
+                            onStudio()
+                        })
+                    }
                 }
             }
             if (onQueue != null && onModel != null) {
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.ui_action_menu))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text(Section.Queue.title) }, onClick = {
+                        DropdownMenuItem(text = { Text(stringResource(Section.Queue.title)) }, onClick = {
                             menuOpen = false
                             onQueue()
                         })
-                        DropdownMenuItem(text = { Text(Section.Model.title) }, onClick = {
+                        DropdownMenuItem(text = { Text(stringResource(Section.Model.title)) }, onClick = {
                             menuOpen = false
                             onModel()
                         })
+                        if (onOpenRouter != null) {
+                            DropdownMenuItem(text = { Text(stringResource(Section.OpenRouter.title)) }, onClick = {
+                                menuOpen = false
+                                onOpenRouter()
+                            })
+                        }
+                        if (onLanguage != null) {
+                            DropdownMenuItem(text = { Text(stringResource(Section.Language.title)) }, onClick = {
+                                menuOpen = false
+                                onLanguage()
+                            })
+                        }
+                        if (onIntroduction != null) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.intro_menu_entry)) }, onClick = {
+                                menuOpen = false
+                                onIntroduction()
+                            })
+                        }
                     }
                 }
             }
@@ -326,7 +454,7 @@ private fun MainNavigation(tab: LibraryTab, onSelect: (LibraryTab) -> Unit) {
                         Icon(Icons.AutoMirrored.Filled.List, contentDescription = null)
                     }
                 },
-                label = { Text(destination.label) },
+                label = { Text(stringResource(destination.label)) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = Gold,
                     selectedTextColor = Gold,

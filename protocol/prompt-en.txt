@@ -1,0 +1,7 @@
+Prepare an English episode for my personal radio about [topic], intended for [audience]. Use sources you can actually access. Explain ideas with examples and connections across fields. Distinguish verified facts from interpretations and hypotheses. List consulted and inaccessible sources in the metadata.
+
+Return one valid JSON object that follows the attached schema. Set the episode package's language to `en`. For a long project, start with an outline with stable IDs, explicit chapter order, and empty segment lists. Keep the same episode, IDs and order in follow-up responses. Add only the requested chapters or revisions. IDs and positions must be unique within their respective lists.
+
+Give each chapter a title, an ID, a summary, tags, and complexity and calmness scores from 1 to 5. Mark only self-contained chapters as suitable for Radio. Divide Heart’s narration (af_heart) into ordered segments of roughly one or two minutes. End each segment on a complete sentence with a natural flow into the next. Keep URLs, references, code and stage directions in the metadata.
+
+Write Adam’s short host transitions (am_adam) separately, with distinct IDs for the linked chapters. For a chapter introduction, give only a destination. For a general introduction, leave both endpoints null. Use the host’s questions to introduce a topic or connect it to the previous one. Avoid repeated greetings. For sleep-friendly episodes, keep the style quiet and contemplative.

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="intro_menu_entry">Getting started</string>
+    <string name="intro_skip">Skip</string>
+    <string name="intro_next">Next</string>
+    <string name="intro_start">Get started</string>
+    <string name="intro_step_progress">Step %1$d of %2$d</string>
+
+    <string name="intro_listen_title">Two ways to listen</string>
+    <string name="intro_radio_body">Radio builds a lineup from finished chapters enabled for Radio. The host introduces chapters when those introductions are available. Tap “Play” to listen.</string>
+    <string name="intro_podcast_body">In Podcast, choose an episode from your library and listen to its chapters with a single narrator. You can resume where you left off.</string>
+
+    <string name="intro_import_title">Add your first episode</string>
+    <string name="intro_import_body">Tap “+”, then “Import content”. Paste a script or select a text, JSON, or audio file.</string>
+    <string name="intro_sample_body">Load a sample episode to try the app. To add your own script to the lineup, turn on “Include in Radio” while importing it.</string>
+
+    <string name="intro_kokoro_title">Generate audio offline</string>
+    <string name="intro_kokoro_body">The offline APK includes Kokoro. Your phone sets up the model from the app on first launch. Once it’s ready, you can generate audio without Internet access.</string>
+    <string name="intro_speech_body">Choose the speech language when you import a script. Sara and Nicola speak Italian, and Heart and Adam speak American English. Open the episode and tap “Generate audio”.</string>
+
+    <string name="intro_openrouter_title">Use OpenRouter online</string>
+    <string name="intro_openrouter_body">Open “OpenRouter” from the menu. Enter your API key and choose a model and voices. This service requires Internet access.</string>
+    <string name="intro_openrouter_generate_body">In the episode, tap “Generate with OpenRouter” and confirm sending the scripts. The service may use your account credits.</string>
+
+    <string name="intro_studio_title">Work from your computer with Studio</string>
+    <string name="intro_network_title">Connect your phone and computer</string>
+    <string name="intro_network_body">Connect both devices to the same Wi-Fi network. If you’re using a hotspot as your shared network, connect both the phone and computer to that hotspot.</string>
+    <string name="intro_server_body">On your phone, open “+” → “Studio · Web server” and tap “Start web server”. On your computer, open the displayed address in a browser and enter the pairing code.</string>
+    <string name="intro_browser_title">Import and generate in the browser</string>
+    <string name="intro_browser_body">Use Studio to import content and run Kokoro in your computer’s browser. Generated audio is saved to your phone’s library.</string>
+    <string name="intro_reopen_body">You can reopen this guide from the menu at any time.</string>
+</resources>

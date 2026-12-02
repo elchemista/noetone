@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import io.noetone.radio.data.KOKORO_ENGINE
+import io.noetone.radio.openrouter.OpenRouterSpeechEngine
 import io.noetone.radio.speech.KokoroSpeechEngine
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -42,10 +44,13 @@ class GenerationService : Service() {
             return START_NOT_STICKY
         }
         val episodeId = intent?.getStringExtra(EPISODE) ?: return START_NOT_STICKY.also { stopSelf() }
+        val cloudRecipe = intent.getStringExtra(CLOUD_RECIPE)
+        val cloud = cloudRecipe != null
+        val retry = intent.getBooleanExtra(RETRY, false)
         if (work != null) return START_NOT_STICKY
 
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Generazione audio", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL, runtimeString(R.string.audio_generation_channel), NotificationManager.IMPORTANCE_LOW)
         )
         val foregroundType = when {
             Build.VERSION.SDK_INT >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
@@ -53,11 +58,11 @@ class GenerationService : Service() {
             else -> 0
         }
         try {
-            startForeground(NOTIFICATION, notification(0), foregroundType)
+            startForeground(NOTIFICATION, notification(0, cloud), foregroundType)
         } catch (error: RuntimeException) {
             Log.w(TAG, "Offline generation could not start: ${error.javaClass.simpleName}")
             radio.generation.value = GenerationState(
-                message = "Android ha sospeso l’avvio della generazione. Riprova con l’app aperta."
+                message = runtimeString(R.string.generation_start_blocked)
             )
             stopSelf()
             return START_NOT_STICKY
@@ -66,15 +71,16 @@ class GenerationService : Service() {
         work = scope.launch {
             var message: String? = null
             try {
+                radio.recoverQueueOnce()
                 radio.generationLock.withLock {
-                    withContext(Dispatchers.IO) { generate(episodeId) }
+                    withContext(Dispatchers.IO) { generate(episodeId, cloudRecipe, retry) }
                 }
             } catch (cancelled: CancellationException) {
-                message = "Generazione in pausa. Puoi riprendere dalla libreria."
+                message = runtimeString(R.string.generation_paused)
                 throw cancelled
             } catch (error: Exception) {
-                Log.w(TAG, "Offline generation stopped: ${error.javaClass.simpleName}")
-                message = error.localizedMessage ?: "La generazione si è interrotta."
+                Log.w(TAG, "Generation stopped: ${error.javaClass.simpleName}")
+                message = error.localizedMessage ?: runtimeString(R.string.generation_interrupted)
             } finally {
                 radio.generation.value = GenerationState(message = message)
                 stopSelf()
@@ -83,11 +89,18 @@ class GenerationService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun generate(episodeId: String) {
-        check(radio.models.isInstalled) { "Installa il modello Kokoro nelle impostazioni audio." }
+    private suspend fun generate(episodeId: String, cloudRecipe: String?, retry: Boolean) {
+        val authorization = cloudRecipe?.let { radio.openRouter.authorization(it) }
+        val cloud = authorization != null
+        if (authorization == null) {
+            check(radio.models.isInstalled) { runtimeString(R.string.generation_requires_model) }
+        }
         val repo = radio.repository
-        repo.recoverInterrupted()
-        repo.pruneInterruptedAudio()
+        val engineKey = authorization?.recipeKey ?: KOKORO_ENGINE
+        val remote = if (authorization != null) OpenRouterSpeechEngine(this) else null
+        val extension = authorization?.extension ?: "m4a"
+        repo.prepareSpeech(episodeId, engineKey)
+        if (retry) repo.retryFailed(episodeId, engineKey)
         val directory = File(filesDir, "audio").apply { mkdirs() }
         val power = getSystemService(PowerManager::class.java)
         val battery = getSystemService(BatteryManager::class.java)
@@ -96,36 +109,44 @@ class GenerationService : Service() {
             while (true) {
                 currentCoroutineContext().ensureActive()
                 check(power.currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE) {
-                    "Generazione sospesa per temperatura elevata. Riprova a telefono freddo."
+                    runtimeString(R.string.generation_device_hot)
                 }
                 val charge = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 check(battery.isCharging || charge !in 0..10) {
-                    "Generazione sospesa. Collega il caricatore per riprendere."
+                    runtimeString(R.string.generation_charger_needed)
                 }
-                check(directory.usableSpace >= 32L * 1024 * 1024) { "Spazio insufficiente per la generazione audio." }
-                val job = repo.claimNext(episodeId) ?: break
-                val temp = File(directory, "${job.attempt}.partial.m4a")
-                val asset = File(directory, "${job.attempt}.m4a")
+                check(directory.usableSpace >= 32L * 1024 * 1024) { runtimeString(R.string.generation_storage_low) }
+                val job = repo.claimNext(episodeId, engineKey) ?: break
+                val temp = File(directory, "${job.attempt}.partial.$extension")
+                val asset = File(directory, "${job.attempt}.$extension")
                 val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PersonalRadio:Generation")
                 var published = false
                 try {
                     wakeLock.acquire(600_000L)
-                    val duration = engine.synthesize(job.text, job.voiceId, temp, job.speed, job.pauseAfterMs)
+                    val duration = if (authorization != null && remote != null) {
+                        val role = if (job.host) KokoroSpeechEngine.HOST_VOICE_ID else KokoroSpeechEngine.DEFAULT_VOICE_ID
+                        remote.synthesize(authorization, job.text, role, job.speed, temp)
+                    } else {
+                        engine.synthesize(job.text, job.voiceId, temp, job.speed, job.pauseAfterMs)
+                    }
                     currentCoroutineContext().ensureActive()
-                    check(duration > 0 && temp.length() > 0) { "Il motore ha restituito audio vuoto." }
-                    check(temp.renameTo(asset)) { "Impossibile salvare il file audio." }
+                    check(duration > 0 && temp.length() > 0) { runtimeString(R.string.generation_empty_audio) }
+                    check(temp.renameTo(asset)) { runtimeString(R.string.generation_save_failed) }
                     withContext(NonCancellable) {
                         published = repo.complete(job, asset.absolutePath, duration)
                     }
                     if (published) {
                         finished++
-                        getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(finished))
+                        getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(finished, cloud))
                     }
                 } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable) { repo.release(job) }
+                    withContext(NonCancellable) {
+                        if (authorization == null) repo.release(job)
+                        else repo.fail(job, runtimeString(R.string.generation_cloud_outcome_unknown))
+                    }
                     throw cancelled
                 } catch (error: Exception) {
-                    repo.fail(job, error.localizedMessage ?: "Sintesi non riuscita")
+                    repo.fail(job, error.localizedMessage ?: runtimeString(R.string.generation_failed))
                     throw error
                 } finally {
                     if (wakeLock.isHeld) wakeLock.release()
@@ -136,7 +157,7 @@ class GenerationService : Service() {
         }
     }
 
-    private fun notification(finished: Int): Notification {
+    private fun notification(finished: Int, cloud: Boolean): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
@@ -146,12 +167,12 @@ class GenerationService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_generation)
-            .setContentTitle("Kokoro sta preparando l'audio")
-            .setContentText(if (finished == 0) "Preparazione del prossimo segmento" else "Segmenti completati in questa sessione · $finished")
+            .setContentTitle(if (cloud) runtimeString(R.string.generation_openrouter_notification) else runtimeString(R.string.generation_kokoro_notification))
+            .setContentText(if (finished == 0) runtimeString(R.string.generation_next_segment) else runtimeString(R.string.generation_completed_count, finished))
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Pausa", pause).build())
+            .addAction(Notification.Action.Builder(null, runtimeString(R.string.generation_pause_action), pause).build())
             .build()
     }
 
@@ -168,12 +189,15 @@ class GenerationService : Service() {
     companion object {
         private const val ACTION_PAUSE = "io.noetone.radio.PAUSE_GENERATION"
         private const val EPISODE = "episode"
+        private const val CLOUD_RECIPE = "cloud_recipe"
+        private const val RETRY = "retry"
         private const val CHANNEL = "generation"
         private const val NOTIFICATION = 11
         private const val TAG = "PersonalRadio"
 
-        fun start(context: Context, episodeId: String) {
-            context.startForegroundService(Intent(context, GenerationService::class.java).putExtra(EPISODE, episodeId))
+        fun start(context: Context, episodeId: String, cloudRecipe: String? = null, retry: Boolean = false) {
+            context.startForegroundService(Intent(context, GenerationService::class.java)
+                .putExtra(EPISODE, episodeId).putExtra(CLOUD_RECIPE, cloudRecipe).putExtra(RETRY, retry))
         }
 
         fun pause(context: Context) {

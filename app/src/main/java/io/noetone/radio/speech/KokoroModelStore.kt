@@ -1,8 +1,11 @@
 package io.noetone.radio.speech
 
 import android.content.Context
+import android.content.res.AssetManager
 import android.net.Uri
 import android.system.Os
+import io.noetone.radio.R
+import io.noetone.radio.runtimeString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -17,17 +20,27 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 class KokoroModelStore(context: Context) {
-    private val appContext = context.applicationContext
+    internal val appContext = context.applicationContext
     private val directory = File(appContext.noBackupFilesDir, "models/kokoro/$MODEL_REVISION")
     internal val modelFile = File(directory, MODEL_NAME)
 
     val isInstalled: Boolean
         get() = modelFile.isFile && modelFile.length() == MODEL_BYTES
 
+    val isBundled: Boolean
+        get() = appContext.assets.list("kokoro")?.contains(MODEL_NAME) == true
+
+    suspend fun installBundled(onProgress: (Float) -> Unit = {}) {
+        provision(onProgress) { stagingFile ->
+            appContext.assets.open("kokoro/$MODEL_NAME", AssetManager.ACCESS_STREAMING)
+                .use { verifyAndCopy(it, stagingFile, onProgress) }
+        }
+    }
+
     suspend fun install(uri: Uri, onProgress: (Float) -> Unit = {}) {
         provision(onProgress) { stagingFile ->
             val input = appContext.contentResolver.openInputStream(uri)
-                ?: throw IOException("Il file del modello non è leggibile.")
+                ?: throw IOException(appContext.runtimeString(R.string.kokoro_model_file_unreadable))
             input.use { verifyAndCopy(it, stagingFile, onProgress) }
         }
     }
@@ -40,7 +53,7 @@ class KokoroModelStore(context: Context) {
                 connection.readTimeout = 20_000
                 connection.setRequestProperty("Accept-Encoding", "identity")
                 if (connection.responseCode != HttpsURLConnection.HTTP_OK) {
-                    throw IOException("Download del modello non disponibile (HTTP ${connection.responseCode}).")
+                    throw IOException(appContext.runtimeString(R.string.kokoro_download_http_error, connection.responseCode))
                 }
                 connection.inputStream.use { verifyAndCopy(it, stagingFile, onProgress) }
             } finally {
@@ -63,13 +76,13 @@ class KokoroModelStore(context: Context) {
             val stagingFile = File(stagingDirectory, MODEL_NAME)
             stagingFile.delete()
             if (stagingDirectory.usableSpace < MODEL_BYTES + WORK_SPACE_BYTES) {
-                throw IOException("Spazio insufficiente per installare Kokoro.")
+                throw IOException(appContext.runtimeString(R.string.kokoro_install_storage_low))
             }
 
             try {
                 copy(stagingFile)
                 currentCoroutineContext().ensureActive()
-                verifyKokoroBundle(stagingFile)
+                verifyKokoroBundle(stagingFile, appContext)
                 currentCoroutineContext().ensureActive()
                 Os.rename(stagingFile.absolutePath, modelFile.absolutePath)
                 onProgress(1f)
@@ -95,7 +108,7 @@ class KokoroModelStore(context: Context) {
                 val count = input.read(buffer)
                 if (count < 0) break
                 bytes += count
-                if (bytes > MODEL_BYTES) throw IOException("Dimensione del modello inattesa.")
+                if (bytes > MODEL_BYTES) throw IOException(appContext.runtimeString(R.string.kokoro_wrong_model_size))
                 output.write(buffer, 0, count)
                 digest.update(buffer, 0, count)
                 val percent = (bytes * 100 / MODEL_BYTES).toInt().coerceAtMost(99)
@@ -105,7 +118,7 @@ class KokoroModelStore(context: Context) {
                 }
             }
             if (bytes != MODEL_BYTES || !digest.digest().contentEquals(EXPECTED_DIGEST)) {
-                throw IOException("File Kokoro non valido. Seleziona il modello indicato nelle impostazioni.")
+                throw IOException(appContext.runtimeString(R.string.kokoro_invalid_model_file))
             }
             output.fd.sync()
         }

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.lifecycle.AndroidViewModel
@@ -12,11 +13,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import io.noetone.radio.data.Episode
 import io.noetone.radio.data.ImportConflictException
 import io.noetone.radio.data.JobState
 import io.noetone.radio.playback.EPISODE_ID
+import io.noetone.radio.playback.CHAPTER_ID
 import io.noetone.radio.playback.MINUTES
 import io.noetone.radio.playback.NIGHT
 import io.noetone.radio.playback.PLAY_EPISODE
@@ -26,9 +30,12 @@ import io.noetone.radio.playback.SEGMENT_ID
 import io.noetone.radio.playback.SET_TIMER
 import io.noetone.radio.playback.SET_NIGHT
 import io.noetone.radio.playback.SKIP_RADIO
+import io.noetone.radio.playback.STOP_CHAPTER
 import io.noetone.radio.playback.readyForRadio
 import io.noetone.radio.speech.KokoroModelStore
-import io.noetone.radio.speech.KokoroSpeechEngine
+import io.noetone.radio.speech.SpeechLanguage
+import io.noetone.radio.studio.LocalServerService
+import io.noetone.radio.ui.ChapterUi
 import io.noetone.radio.ui.PodcastUi
 import io.noetone.radio.ui.RadioAction
 import io.noetone.radio.ui.RadioUiState
@@ -52,10 +59,14 @@ import kotlinx.coroutines.withContext
 class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as RadioApplication
     private val repo = app.repository
+    private val speechPreferences = app.getSharedPreferences("speech-settings", Context.MODE_PRIVATE)
     private val importer = ContentFileImporter(app)
     private var revisionUri: Uri? = null
     private val screen = MutableStateFlow(RadioUiState(
+        speechLanguage = speechPreferences.getString(SPEECH_LANGUAGE, null)
+            ?.let(SpeechLanguage::fromTag) ?: SpeechLanguage.ITALIAN,
         modelInstalled = app.models.isInstalled,
+        modelBundled = app.models.isBundled,
         modelDownloadSize = "295 MB",
         modelFilename = KokoroModelStore.MODEL_NAME,
     ))
@@ -63,7 +74,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         .buildAsync()
 
     private val podcasts = repo.episodes.map { episodes -> episodes.map(Episode::toUi) }
-    val state = combine(podcasts, app.playback, app.generation, screen) { episodes, playback, generation, current ->
+    private val extraSettings = combine(app.openRouter.state, LocalServerService.state, ::Pair)
+    val state = combine(podcasts, app.playback, app.generation, screen, extraSettings) { episodes, playback, generation, current, extra ->
         current.copy(
             episodes = episodes,
             playingEpisodeId = playback.episodeId,
@@ -79,6 +91,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             playingLabel = playback.label,
             isGenerating = generation.episodeId != null,
             generatingEpisodeId = generation.episodeId,
+            studio = extra.second,
+            openRouterModel = extra.first.modelId.takeIf { extra.first.configured },
+            openRouterRecipeKey = extra.first.recipeKey,
+            openRouterPrice = app.openRouter.priceLabelFor(localizedContext(app)),
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, screen.value)
 
@@ -89,17 +105,35 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.generation.map { it.message }.distinctUntilChanged().collect { it?.let(::message) }
         }
-        runAction { app.restoreQueueIfIdle() }
+        runAction { app.recoverQueueOnce() }
+        if (screen.value.modelBundled && !screen.value.modelInstalled) prepareModel()
     }
 
     fun handle(action: RadioAction) {
         when (action) {
             is RadioAction.ImportText -> runAction {
-                imported(repo.importText(action.title, action.text, action.radioEligible))
+                imported(repo.importText(action.title, action.text, action.radioEligible, action.language))
+            }
+            is RadioAction.SetSpeechLanguage -> {
+                speechPreferences.edit().putString(SPEECH_LANGUAGE, action.language.tag).apply()
+                screen.update { it.copy(speechLanguage = action.language) }
             }
             is RadioAction.SelectEpisode -> select(action.id)
             is RadioAction.Generate -> generate(action.id, false)
             is RadioAction.Retry -> generate(action.id, true)
+            is RadioAction.GenerateCloud -> generate(action.id, retry = true, cloudRecipe = action.recipeKey)
+            is RadioAction.DeleteChapter -> runAction {
+                if (app.playback.value.episodeId == action.episodeId) {
+                    val result = awaitController().sendCustomCommand(
+                        SessionCommand(STOP_CHAPTER, Bundle.EMPTY),
+                        Bundle().apply { putString(CHAPTER_ID, action.chapterId) },
+                    ).awaitValue()
+                    check(result.resultCode == SessionResult.RESULT_SUCCESS) { localized(R.string.vm_pause_before_delete) }
+                }
+                if (repo.deleteChapter(action.episodeId, action.chapterId)) message(localized(R.string.vm_chapter_deleted))
+            }
+            RadioAction.StartStudio -> runAction { LocalServerService.start(app) }
+            RadioAction.StopStudio -> runAction { LocalServerService.stop(app) }
             RadioAction.PauseGeneration -> runAction { GenerationService.pause(app) }
             is RadioAction.Play -> command(PLAY_EPISODE, Bundle().apply {
                 putString(EPISODE_ID, action.id)
@@ -118,29 +152,43 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             is RadioAction.SetSpeed -> runAction { awaitController().setPlaybackSpeed(action.speed) }
             is RadioAction.SetTimer -> command(SET_TIMER, Bundle().apply { putInt(MINUTES, action.minutes ?: 0) })
             is RadioAction.SetNight -> command(SET_NIGHT, Bundle().apply { putBoolean(NIGHT, action.enabled) })
-            RadioAction.DownloadModel -> provision { app.models.download(it) }
+            RadioAction.PrepareModel -> prepareModel()
             RadioAction.DismissMessage -> screen.update { it.copy(message = null) }
             RadioAction.ConfirmRevision -> {
                 revisionUri?.let { uri -> runAction { imported(importer.import(uri, replaceConflicts = true)) } }
                 clearRevision()
             }
             RadioAction.CancelRevision -> clearRevision()
-            RadioAction.CopyEditorialPrompt -> runAction {
+            is RadioAction.ImportExample -> runAction {
+                val filename = if (action.language == SpeechLanguage.ENGLISH) "english.json" else "italiano.json"
+                val json = withContext(Dispatchers.IO) {
+                    app.assets.open("examples/$filename").bufferedReader().use { it.readText() }
+                }
+                imported(repo.importJson(json))
+            }
+            is RadioAction.CopyEditorialPrompt -> runAction {
                 val prompt = withContext(Dispatchers.IO) {
                     fun readAsset(name: String) = app.assets.open(name).bufferedReader().use { it.readText().trim() }
-                    readAsset("prompt-it.txt") + "\n\n" + readAsset("schema-v1.json")
+                    readAsset("prompt-${action.language.tag}.txt") + "\n\n" + readAsset("schema-v1.json")
                 }
                 app.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("Prompt Personal Radio", prompt))
-                message("Prompt e schema copiati.")
+                    .setPrimaryClip(ClipData.newPlainText(localized(R.string.vm_prompt_title), prompt))
+                message(localized(R.string.vm_prompt_copied))
             }
-            RadioAction.PickContent, RadioAction.PickModel -> Unit
+            is RadioAction.PickContent, is RadioAction.SetAppLanguage, RadioAction.PickModel -> Unit
         }
     }
 
-    fun importFile(uri: Uri) = runAction {
+    fun updateAppLanguage(tag: String) {
+        screen.update { current ->
+            if (current.appLanguage == tag) current
+            else current.copy(appLanguage = tag, message = null, modelMessage = null)
+        }
+    }
+
+    fun importFile(uri: Uri, language: SpeechLanguage) = runAction {
         try {
-            imported(importer.import(uri))
+            imported(importer.import(uri, language = language))
         } catch (conflict: ImportConflictException) {
             revisionUri = uri
             screen.update { it.copy(revisionMessage = conflict.localizedMessage) }
@@ -154,6 +202,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importModel(uri: Uri) = provision { app.models.install(uri, it) }
 
+    private fun prepareModel() = provision { onProgress ->
+        if (screen.value.modelBundled) app.models.installBundled(onProgress)
+        else app.models.download(onProgress)
+    }
+
     private fun provision(install: suspend ((Float) -> Unit) -> Unit) {
         if (screen.value.modelInstalling) return
         screen.update { it.copy(modelInstalling = true, modelProgress = 0f, modelMessage = null) }
@@ -161,11 +214,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             var status: String? = null
             try {
                 install { progress -> screen.update { it.copy(modelProgress = progress) } }
-                status = "Kokoro è pronto per la sintesi offline."
+                status = localized(R.string.vm_kokoro_ready)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                status = error.localizedMessage ?: "Installazione del modello non riuscita."
+                status = error.localizedMessage ?: localized(R.string.vm_kokoro_setup_failed)
             } finally {
                 screen.update { it.copy(modelInstalling = false, modelProgress = null,
                     modelInstalled = app.models.isInstalled, modelMessage = status) }
@@ -173,11 +226,14 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun generate(id: String, retry: Boolean) = runAction {
-        check(app.models.isInstalled) { "Installa Kokoro dalle impostazioni audio." }
-        check(app.generation.value.episodeId == null) { "Sospendi la generazione in corso per cambiare episodio." }
-        if (retry) repo.retryFailed(id)
-        GenerationService.start(app, id)
+    private fun generate(id: String, retry: Boolean, cloudRecipe: String? = null) = runAction {
+        if (cloudRecipe != null) {
+            check(app.openRouter.state.value.configured) { localized(R.string.vm_openrouter_settings) }
+        } else {
+            check(app.models.isInstalled) { localized(R.string.vm_kokoro_settings) }
+        }
+        check(app.generation.value.episodeId == null) { localized(R.string.vm_pause_before_generating) }
+        GenerationService.start(app, id, cloudRecipe, retry)
     }
 
     private fun select(id: String) = screen.update { it.copy(selectedEpisodeId = id) }
@@ -192,10 +248,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         awaitController().sendCustomCommand(SessionCommand(name, Bundle.EMPTY), args)
     }
 
-    private suspend fun awaitController(): MediaController = suspendCancellableCoroutine { continuation ->
-        controller.addListener({
+    private suspend fun awaitController(): MediaController = controller.awaitValue()
+
+    private suspend fun <T> ListenableFuture<T>.awaitValue(): T = suspendCancellableCoroutine { continuation ->
+        addListener({
             try {
-                continuation.resume(controller.get())
+                continuation.resume(get())
             } catch (error: Exception) {
                 continuation.resumeWithException(error)
             }
@@ -209,22 +267,29 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                message(error.localizedMessage ?: "Operazione non riuscita.")
+                message(error.localizedMessage ?: localized(R.string.vm_action_failed))
             }
         }
     }
+
+    private fun localized(id: Int): String = localizedContext(app).getString(id)
 
     override fun onCleared() {
         MediaController.releaseFuture(controller)
         super.onCleared()
     }
+
+    private companion object {
+        const val SPEECH_LANGUAGE = "default_speech_language"
+    }
 }
 
 private fun Episode.toUi(): PodcastUi {
-    val host = transitions.filterNot { it.pending }
+    val host = transitions.filter { segments.isNotEmpty() && !it.pending }
     return PodcastUi(
         id = id, title = title, description = description,
-        segments = segments.map { SegmentUi(it.id, it.title, it.audioPath != null, it.durationMs, it.chapterTitle) },
+        segments = segments.map { SegmentUi(it.id, it.title, it.audioPath != null, it.durationMs, it.chapterTitle, it.chapterId) },
+        chapters = chapters.map { ChapterUi(it.id, it.title) },
         ready = segments.count { it.audioPath != null } + host.count { it.audioPath != null },
         total = segments.size + host.size,
         failed = segments.count { it.state == JobState.FAILED } + host.count { it.state == JobState.FAILED },
@@ -233,11 +298,11 @@ private fun Episode.toUi(): PodcastUi {
         },
         durationMs = segments.sumOf { it.durationMs },
         radioReady = readyForRadio.isNotEmpty(),
-        narratorName = when (segments.firstOrNull()?.voiceId) {
-            KokoroSpeechEngine.DEFAULT_VOICE_ID -> "Sara"
-            KokoroSpeechEngine.HOST_VOICE_ID -> "Nicola"
-            else -> null
+        narratorName = segments.firstOrNull()?.let { segment ->
+            if (segment.generatedWithCloud) "OpenRouter"
+            else segment.voiceId?.let { SpeechLanguage.fromVoiceId(it)?.voiceName(it) }
         },
+        language = SpeechLanguage.fromTag(languageTag) ?: SpeechLanguage.ITALIAN,
     )
 }
 

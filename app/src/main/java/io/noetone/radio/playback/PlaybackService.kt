@@ -22,6 +22,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.noetone.radio.MainActivity
 import io.noetone.radio.RadioApplication
+import io.noetone.radio.R
+import io.noetone.radio.runtimeString
 import io.noetone.radio.data.Episode
 import io.noetone.radio.data.JobState
 import io.noetone.radio.data.Segment
@@ -41,6 +43,8 @@ internal const val PLAY_RADIO = "play_radio"
 internal const val SET_TIMER = "set_timer"
 internal const val SET_NIGHT = "set_night"
 internal const val SKIP_RADIO = "skip_radio"
+internal const val STOP_CHAPTER = "stop_chapter"
+internal const val CHAPTER_ID = "chapter_id"
 internal const val NIGHT = "night"
 internal const val EPISODE_ID = "episode_id"
 internal const val SEGMENT_ID = "segment_id"
@@ -119,7 +123,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             val result = super.onConnect(session, controller)
             if (controller.packageName != packageName || controller.uid != applicationInfo.uid) return result
             val commands = result.availableSessionCommands.buildUpon()
-            for (action in listOf(PLAY_EPISODE, PLAY_RADIO, SET_TIMER, SET_NIGHT, SKIP_RADIO)) {
+            for (action in listOf(PLAY_EPISODE, PLAY_RADIO, SET_TIMER, SET_NIGHT, SKIP_RADIO, STOP_CHAPTER)) {
                 commands.add(SessionCommand(action, Bundle.EMPTY))
             }
             return MediaSession.ConnectionResult.accept(commands.build(), result.availablePlayerCommands)
@@ -141,7 +145,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                         val episode = episodes.firstOrNull { it.id == id }
                             ?: app.repository.episodes.first().firstOrNull { it.id == id }
                         if (episode != null) playEpisode(episode, args.getString(SEGMENT_ID), false)
-                        else reportError("Episodio non disponibile.")
+                        else reportError(runtimeString(R.string.playback_episode_unavailable))
                     }
                 }
                 PLAY_RADIO -> requestPlayback {
@@ -149,12 +153,26 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                     playNextRadio(explicit = true)
                 }
                 SKIP_RADIO -> if (radioMode) requestPlayback { playNextRadio(explicit = true) }
+                STOP_CHAPTER -> stopChapter(args.getString(CHAPTER_ID))
                 SET_TIMER -> setTimer(args.getInt(MINUTES).takeIf { it in setOf(15, 30, 60, 120) })
                 SET_NIGHT -> setNight(args.getBoolean(NIGHT))
                 else -> return super.onCustomCommand(session, controller, command, args)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
+    }
+
+    private fun stopChapter(chapterId: String?) {
+        playRequest?.cancel()
+        if (playlist.none { it.chapterId == chapterId }) return
+        playingEpisodeId = null
+        radioMode = false
+        hostSegmentId = null
+        playlist = emptyList()
+        player.pause()
+        player.stop()
+        player.clearMediaItems()
+        setTimer(null)
     }
 
     private fun requestPlayback(request: suspend () -> Unit) {
@@ -166,17 +184,18 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val library = episodes.ifEmpty { app.repository.episodes.first() }
         val pick = director.next(library, night)
         if (pick == null) {
-            if (explicit && !radioMode) reportError("Prepara un capitolo idoneo per avviare Radio.")
+            if (explicit && !radioMode) reportError(runtimeString(R.string.playback_radio_requires_chapter))
             if (radioMode) {
                 player.pause()
-                if (explicit) reportError("Hai ascoltato tutti i capitoli disponibili in Radio.")
+                if (explicit) reportError(runtimeString(R.string.playback_radio_end))
             }
             return
         }
         val entry = pick.chapter
         val host = pick.transition?.let {
-            Segment("host-${it.id}", "Raccordo radio", "", it.audioPath, it.durationMs, JobState.READY,
-                entry.id, entry.segments.first().chapterTitle, voiceId = it.voiceId)
+            Segment("host-${it.id}", runtimeString(R.string.playback_radio_transition), "", it.audioPath, it.durationMs, JobState.READY,
+                entry.id, entry.segments.first().chapterTitle, voiceId = it.voiceId,
+                generatedWithCloud = it.generatedWithCloud)
         }
         savePosition()
         startPlaylist(entry.episode, listOfNotNull(host) + entry.segments, 0L, true, host?.id)
@@ -189,7 +208,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         val firstIndex = episode.segments.indexOfFirst { it.id == requested && it.audioPath != null }.coerceAtLeast(0)
         val list = episode.segments.drop(firstIndex).takeWhile { it.audioPath != null }
         if (list.isEmpty()) {
-            reportError("Genera almeno un segmento per iniziare ad ascoltare.")
+            reportError(runtimeString(R.string.playback_requires_audio))
             return
         }
         val offset = saved?.positionMs?.takeIf {
@@ -250,7 +269,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        reportError("Non riesco a riprodurre questo segmento audio.")
+        reportError(runtimeString(R.string.playback_segment_failed))
     }
 
     private suspend fun savePosition() {
@@ -304,13 +323,29 @@ class PlaybackService : MediaSessionService(), Player.Listener {
             playingEpisodeId, player.currentMediaItem?.mediaId, player.isPlaying, radioMode,
             playlist.take(index).sumOf { it.durationMs } + player.currentPosition.coerceAtLeast(0L),
             playlist.sumOf { it.durationMs }, player.playbackParameters.speed, timerMinutes, error, night,
-            when (current?.voiceId) {
-                KokoroSpeechEngine.HOST_VOICE_ID -> if (current.id == hostSegmentId) "Conduttore · Nicola" else "Narratore · Nicola"
-                KokoroSpeechEngine.DEFAULT_VOICE_ID -> if (current.id == hostSegmentId) "Conduttrice · Sara" else "Narratrice · Sara"
-                else -> null
-            },
+            current?.let(::voiceLabel),
             current?.chapterTitle?.takeIf(String::isNotBlank),
         )
+    }
+
+    private fun voiceLabel(segment: Segment): String? {
+        val voice = if (segment.generatedWithCloud) "OpenRouter" else when (segment.voiceId) {
+            KokoroSpeechEngine.DEFAULT_VOICE_ID -> "Sara"
+            KokoroSpeechEngine.HOST_VOICE_ID -> "Nicola"
+            "af_heart" -> "Heart"
+            "am_adam" -> "Adam"
+            else -> return null
+        }
+        val host = segment.id == hostSegmentId
+        val female = !segment.generatedWithCloud &&
+            (segment.voiceId == KokoroSpeechEngine.DEFAULT_VOICE_ID || segment.voiceId == "af_heart")
+        val label = when {
+            host && female -> R.string.playback_voice_host_female
+            host -> R.string.playback_voice_host_male
+            female -> R.string.playback_voice_narrator_female
+            else -> R.string.playback_voice_narrator_male
+        }
+        return runtimeString(label, voice)
     }
 
     override fun onDestroy() {

@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Personal Radio — Pacchetto italiano v1",
+  "title": "Personal Radio — Episode package v1 (Italian / English)",
   "type": "object",
   "required": ["schema_version", "language", "episode", "chapters"],
   "properties": {
     "schema_version": { "const": 1 },
-    "language": { "type": "string", "pattern": "^[iI][tT](-[A-Za-z0-9]+)*$" },
+    "language": { "type": "string", "pattern": "^([iI][tT]|[eE][nN])(-[A-Za-z0-9]{1,8})*$" },
     "episode": {
       "type": "object",
       "required": ["id", "title"],
@@ -28,13 +28,36 @@
     },
     "sources": { "type": "array", "items": { "type": "object" } }
   },
+  "if": { "properties": { "language": { "pattern": "^[eE][nN]($|-)" } } },
+  "then": {
+    "properties": {
+      "episode": {
+        "properties": {
+          "narrator_voice": { "$ref": "#/$defs/englishVoice" },
+          "host_voice": { "$ref": "#/$defs/englishVoice" }
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "episode": {
+        "properties": {
+          "narrator_voice": { "$ref": "#/$defs/italianVoice" },
+          "host_voice": { "$ref": "#/$defs/italianVoice" }
+        }
+      }
+    }
+  },
   "$defs": {
     "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S" },
     "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
     "tags": { "type": "array", "items": { "$ref": "#/$defs/text" } },
     "order": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
     "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
-    "voice": { "enum": ["if_sara", "im_nicola"] },
+    "voice": { "anyOf": [{ "$ref": "#/$defs/italianVoice" }, { "$ref": "#/$defs/englishVoice" }] },
+    "italianVoice": { "enum": ["if_sara", "im_nicola"] },
+    "englishVoice": { "enum": ["af_heart", "am_adam"] },
     "chapter": {
       "type": "object",
       "required": ["id", "title", "segments"],

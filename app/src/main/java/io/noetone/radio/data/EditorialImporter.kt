@@ -1,19 +1,31 @@
 package io.noetone.radio.data
 
+import android.content.Context
 import androidx.room.withTransaction
+import io.noetone.radio.R
 import io.noetone.radio.speech.KokoroSpeechEngine
+import io.noetone.radio.speech.SpeechLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
-internal class EditorialImporter(private val database: RadioDatabase, private val dao: RadioDao) {
+internal class EditorialImporter(
+    private val database: RadioDatabase,
+    private val dao: RadioDao,
+    private val context: Context,
+) {
     suspend fun import(source: String, replaceConflicts: Boolean): String {
-        val content = withContext(Dispatchers.Default) { EditorialPackage.parse(source) }
-        val episodeId = digestFields("editorial-v1", content.id)
+        val content = withContext(Dispatchers.Default) { EditorialPackageParser(context).parse(source) }
+        val language = content.speechLanguage
+        val episodeId = if (language == SpeechLanguage.ITALIAN) {
+            digestFields("editorial-v1", content.id)
+        } else {
+            digestFields("editorial-v1", content.id, language.tag)
+        }
         database.withTransaction {
             val stored = dao.episode(episodeId)
-            val narrator = content.narratorVoice ?: stored?.narratorVoice ?: KokoroSpeechEngine.DEFAULT_VOICE_ID
-            val host = content.hostVoice ?: stored?.hostVoice ?: KokoroSpeechEngine.HOST_VOICE_ID
+            val narrator = content.narratorVoice ?: stored?.narratorVoice ?: language.narratorVoiceId
+            val host = content.hostVoice ?: stored?.hostVoice ?: language.hostVoiceId
             dao.upsertEpisode(
                 EpisodeRow(
                     id = episodeId,
@@ -48,11 +60,11 @@ internal class EditorialImporter(private val database: RadioDatabase, private va
             val id = digestFields(episodeId, incoming.id)
             val old = existing[id]
             val order = incoming.order ?: old?.sortOrder ?: (nextOrder++).let {
-                require(it <= Int.MAX_VALUE) { "L'ordine dei capitoli supera il limite consentito." }
+                require(it <= Int.MAX_VALUE) { context.getString(R.string.editorial_chapter_order_too_large) }
                 it.toInt()
             }
             if (old != null && old.sortOrder != order && !replaceConflicts) {
-                throw ImportConflictException("È cambiato l'ordine del capitolo «${incoming.title}».")
+                throw ImportConflictException(context.getString(R.string.editorial_chapter_order_conflict, incoming.title))
             }
             val chapter = ChapterRow(
                 id = id,
@@ -70,7 +82,7 @@ internal class EditorialImporter(private val database: RadioDatabase, private va
             merged[id] = chapter
         }
         require(merged.values.map(ChapterRow::sortOrder).toSet().size == merged.size) {
-            "Più capitoli occupano lo stesso numero nell'indice. Correggi l'ordine nel pacchetto."
+            context.getString(R.string.editorial_chapter_index_collision)
         }
     }
 
@@ -92,17 +104,18 @@ internal class EditorialImporter(private val database: RadioDatabase, private va
                 speed = incoming.speed ?: KokoroSpeechEngine.DEFAULT_SPEED,
                 pauseAfterMs = incoming.pauseAfterMs ?: KokoroSpeechEngine.DEFAULT_PAUSE_MS,
             )
-            val updated = SegmentRow(id, chapter.id, incoming.order, recipe.id)
             val old = existing[id]
+            val reused = old?.takeIf { dao.generation(it.recipeId)?.matchesEditorialInput(recipe) == true }
+            val updated = SegmentRow(id, chapter.id, incoming.order, reused?.recipeId ?: recipe.id)
             if (old != null && old != updated && !replaceConflicts) {
-                throw ImportConflictException("È cambiato il segmento «${incoming.id}» in «${chapter.title}».")
+                throw ImportConflictException(context.getString(R.string.editorial_segment_conflict, incoming.id, chapter.title))
             }
-            jobs.add(recipe)
+            if (reused == null) jobs.add(recipe)
             merged[id] = updated
             updated
         }
         require(merged.values.map(SegmentRow::sortOrder).toSet().size == merged.size) {
-            "Più segmenti occupano la stessa posizione in «${chapter.title}»."
+            context.getString(R.string.editorial_segment_index_collision, chapter.title)
         }
         dao.insertGeneration(jobs)
         dao.upsertSegments(updated)
@@ -120,18 +133,19 @@ internal class EditorialImporter(private val database: RadioDatabase, private va
         val updated = transitions.map { incoming ->
             val id = digestFields(episodeId, "transition", incoming.id)
             val recipe = speechRecipe(incoming.text, voice)
+            val old = existing[id]
+            val reused = old?.takeIf { dao.generation(it.recipeId)?.matchesEditorialInput(recipe) == true }
             val row = TransitionRow(
                 id = id,
                 episodeId = episodeId,
                 fromChapterId = incoming.from?.let { digestFields(episodeId, it) },
                 toChapterId = incoming.to?.let { digestFields(episodeId, it) },
-                recipeId = recipe.id,
+                recipeId = reused?.recipeId ?: recipe.id,
             )
-            val old = existing[id]
             if (old != null && old != row && !replaceConflicts) {
-                throw ImportConflictException("È cambiato il raccordo «${incoming.id}».")
+                throw ImportConflictException(context.getString(R.string.editorial_transition_conflict, incoming.id))
             }
-            jobs.add(recipe)
+            if (reused == null) jobs.add(recipe)
             row
         }
         dao.insertGeneration(jobs)

@@ -1,0 +1,16 @@
+{
+  "name": "personal-radio-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/copy-runtime.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-audio": "1.2.3"
+  },
+  "devDependencies": {
+    "playwright-core": "1.60.0",
+    "vite": "6.4.1"
+  }
+}

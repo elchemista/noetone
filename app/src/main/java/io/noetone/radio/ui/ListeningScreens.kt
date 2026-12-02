@@ -18,16 +18,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,12 +40,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.noetone.radio.R
+import io.noetone.radio.speech.SpeechLanguage
 import java.util.Locale
 
 internal val pagePadding = PaddingValues(start = 22.dp, top = 14.dp, end = 22.dp, bottom = 24.dp)
@@ -68,7 +79,7 @@ internal fun RadioPage(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("Radio", style = MaterialTheme.typography.displaySmall)
+            Text(stringResource(R.string.ui_brand_radio), style = MaterialTheme.typography.displaySmall)
         }
         item {
             Surface(
@@ -91,9 +102,9 @@ internal fun RadioPage(
                             Box(Modifier.size(6.dp).background(if (playing) Gold else Muted, CircleShape))
                             Text(
                                 when {
-                                    playing -> "IN RIPRODUZIONE"
-                                    current != null -> "IN PAUSA"
-                                    else -> "PRONTA ALL’ASCOLTO"
+                                    playing -> stringResource(R.string.ui_radio_playing_label)
+                                    current != null -> stringResource(R.string.ui_radio_paused_label)
+                                    else -> stringResource(R.string.ui_radio_ready_label)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (playing) Gold else Muted,
@@ -108,17 +119,17 @@ internal fun RadioPage(
                     )
                     Text(
                         state.playingLabel?.takeIf { current != null } ?: segment?.chapter ?: next?.title
-                            ?: "Nessun capitolo pronto",
+                            ?: stringResource(R.string.ui_radio_no_chapter),
                         style = MaterialTheme.typography.headlineMedium,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(7.dp))
                     Text(
                         when {
-                            current != null -> state.playingVoice ?: "Narratrice · Sara"
+                            current != null -> state.playingVoice ?: current.narratorName.orEmpty()
                             next?.narratorName != null -> next.narratorName
-                            state.episodes.isEmpty() -> "Importa un testo e genera l’audio."
-                            else -> "Genera un capitolo abilitato alla Radio dalla libreria."
+                            state.episodes.isEmpty() -> stringResource(R.string.ui_radio_import_hint)
+                            else -> stringResource(R.string.ui_radio_generate_hint)
                         },
                         color = Muted,
                         style = MaterialTheme.typography.bodyMedium,
@@ -132,14 +143,14 @@ internal fun RadioPage(
             item {
                 PlaybackTimeline(state)
                 OutlinedButton(onClick = onSkip, modifier = Modifier.fillMaxWidth()) {
-                    Text("Prossimo capitolo")
+                    Text(stringResource(R.string.ui_action_next_chapter))
                 }
             }
         }
         if (next != null) {
             item {
                 TextButton(onClick = onListening) {
-                    Text(if (state.nightMode) "Opzioni di ascolto · Notte attiva" else "Opzioni di ascolto")
+                    Text(if (state.nightMode) stringResource(R.string.ui_section_listening_night) else stringResource(R.string.ui_section_listening))
                 }
             }
         }
@@ -148,7 +159,7 @@ internal fun RadioPage(
                 Button(
                     onClick = if (state.episodes.isEmpty()) onImport else onLibrary,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (state.episodes.isEmpty()) "Importa contenuto" else "Apri Podcast") }
+                ) { Text(if (state.episodes.isEmpty()) stringResource(R.string.ui_action_import_content) else stringResource(R.string.ui_action_open_podcast)) }
             }
         }
     }
@@ -163,17 +174,18 @@ internal fun PodcastPage(
     onImport: () -> Unit,
 ) {
     val current = state.episodes.firstOrNull { it.id == state.playingEpisodeId && !state.isRadioPlayback }
+    val term = query.trim()
     val episodes = state.episodes.filter {
-        it.title.contains(query.trim(), ignoreCase = true) ||
-            it.description.contains(query.trim(), ignoreCase = true) ||
-            it.segments.any { segment -> segment.chapter?.contains(query.trim(), ignoreCase = true) == true }
+        it.title.contains(term, ignoreCase = true) ||
+            it.description.contains(term, ignoreCase = true) ||
+            it.chapters.any { chapter -> chapter.title.contains(term, ignoreCase = true) }
     }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = pagePadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text("Podcast", style = MaterialTheme.typography.displaySmall) }
+        item { Text(stringResource(R.string.ui_brand_podcast), style = MaterialTheme.typography.displaySmall) }
         if (state.episodes.isEmpty()) {
             item {
                 EmptyLibrary(onImport)
@@ -181,7 +193,7 @@ internal fun PodcastPage(
         } else {
             if (current != null && query.isBlank()) {
                 item {
-                    Text("Continua ad ascoltare", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.ui_podcast_continue_listening), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(9.dp))
                     LibraryRow(
                         current,
@@ -198,19 +210,26 @@ internal fun PodcastPage(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(15.dp),
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    label = { Text("Cerca nella libreria") },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { onQuery("") }) {
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.ui_action_clear_search))
+                            }
+                        }
+                    } else null,
+                    label = { Text(stringResource(R.string.ui_podcast_search_library)) },
                     singleLine = true,
                 )
             }
             item {
                 Text(
-                    if (query.isBlank()) "La tua libreria" else "Risultati",
+                    if (query.isBlank()) stringResource(R.string.ui_podcast_your_library) else stringResource(R.string.ui_podcast_results),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(vertical = 3.dp),
                 )
             }
             if (episodes.isEmpty()) {
-                item { Text("Nessun episodio trovato.", color = Muted) }
+                item { Text(stringResource(R.string.ui_podcast_no_results), color = Muted) }
             }
             items(episodes, key = { it.id }) { episode ->
                 LibraryRow(episode, onClick = { onOpen(episode.id) })
@@ -228,9 +247,9 @@ private fun EmptyLibrary(onImport: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             EpisodeCover("library", Modifier.size(65.dp))
-            Text("Il tuo primo episodio", style = MaterialTheme.typography.headlineMedium)
-            Text("Incolla un copione o scegli un file per aggiungerlo alla libreria.", color = Muted)
-            Button(onClick = onImport) { Text("Importa contenuto") }
+            Text(stringResource(R.string.ui_podcast_first_episode), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.ui_podcast_first_episode_hint), color = Muted)
+            Button(onClick = onImport) { Text(stringResource(R.string.ui_action_import_content)) }
         }
     }
 }
@@ -263,7 +282,8 @@ internal fun LibraryRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    remainingMs?.let { "${clockText(it)} rimanenti" } ?: episodeStatus(episode),
+                    remainingMs?.let { stringResource(R.string.ui_episode_remaining, clockText(it)) }
+                        ?: episodeStatus(episode),
                     style = MaterialTheme.typography.bodySmall,
                     color = Muted,
                 )
@@ -283,12 +303,29 @@ internal fun EpisodePage(
     state: RadioUiState,
     onPlay: (String?) -> Unit,
     onGenerate: () -> Unit,
+    onGenerateCloud: () -> Unit,
+    onDeleteChapter: (String) -> Unit,
     onPauseGeneration: () -> Unit,
     onListening: () -> Unit,
 ) {
     val current = episode.id == state.playingEpisodeId && !state.isRadioPlayback
     val incomplete = episode.ready < episode.total
     val playing = current && state.isPlaying
+    val segmentsByChapter = remember(episode.segments) { episode.segments.groupBy { it.chapterId } }
+    var pendingDeletion by remember { mutableStateOf<ChapterUi?>(null) }
+    pendingDeletion?.let { chapter ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletion = null },
+            title = { Text(stringResource(R.string.ui_dialog_delete_chapter)) },
+            text = { Text(stringResource(R.string.ui_dialog_delete_chapter_message, chapter.title)) },
+            confirmButton = {
+                TextButton(onClick = { pendingDeletion = null; onDeleteChapter(chapter.id) }) {
+                    Text(stringResource(R.string.ui_action_delete_chapter), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeletion = null }) { Text(stringResource(R.string.ui_action_cancel)) } },
+        )
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = pagePadding,
@@ -299,7 +336,11 @@ internal fun EpisodePage(
             Spacer(Modifier.height(14.dp))
             Text(episode.title, style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(6.dp))
-            Text(listOfNotNull(episode.narratorName, episodeStatus(episode)).joinToString(" · "),
+            val language = when (episode.language) {
+                SpeechLanguage.ITALIAN -> R.string.ui_language_italian
+                SpeechLanguage.ENGLISH -> R.string.ui_language_english
+            }
+            Text(listOfNotNull(episode.narratorName, stringResource(language), episodeStatus(episode)).joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium, color = Muted)
             if (episode.description.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
@@ -309,25 +350,25 @@ internal fun EpisodePage(
         if (episode.canPlay || current) {
             item {
                 Button(onClick = { onPlay(null) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (playing) "Metti in pausa" else if (current) "Riprendi l’ascolto" else "Ascolta")
+                    Text(if (playing) stringResource(R.string.ui_action_pause) else if (current) stringResource(R.string.ui_action_resume) else stringResource(R.string.ui_action_play))
                 }
                 if (current) PlaybackTimeline(state, Modifier.padding(top = 11.dp))
                 TextButton(onClick = onListening) {
-                    Text(if (state.nightMode) "Opzioni di ascolto · Notte attiva" else "Opzioni di ascolto")
+                    Text(if (state.nightMode) stringResource(R.string.ui_section_listening_night) else stringResource(R.string.ui_section_listening))
                 }
             }
         }
         if (incomplete) {
             item {
                 val label = when {
-                    !state.modelInstalled -> "Prepara Kokoro"
-                    episode.failed > 0 -> "Riprova"
-                    episode.ready > 0 -> "Genera i segmenti rimanenti"
-                    else -> "Genera audio"
+                    !state.modelInstalled -> stringResource(R.string.ui_action_prepare_kokoro)
+                    episode.failed > 0 -> stringResource(R.string.ui_action_retry)
+                    episode.ready > 0 -> stringResource(R.string.ui_action_generate_remaining)
+                    else -> stringResource(R.string.ui_action_generate_audio)
                 }
                 if (state.generatingEpisodeId == episode.id) {
                     OutlinedButton(onClick = onPauseGeneration, modifier = Modifier.fillMaxWidth()) {
-                        Text("Metti in pausa la generazione")
+                        Text(stringResource(R.string.ui_action_pause_generation))
                     }
                 } else if (episode.canPlay) {
                     OutlinedButton(
@@ -338,12 +379,17 @@ internal fun EpisodePage(
                         onClick = onGenerate, enabled = !state.isGenerating, modifier = Modifier.fillMaxWidth(),
                     ) { Text(label) }
                 }
+                if (!state.isGenerating) {
+                    TextButton(onClick = onGenerateCloud, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (state.openRouterModel == null) stringResource(R.string.ui_action_configure_openrouter) else stringResource(R.string.ui_action_generate_openrouter))
+                    }
+                }
                 if (state.isGenerating) {
                     Text(
                         if (state.generatingEpisodeId == episode.id) {
-                            "Generazione in corso · ${episode.ready} di ${episode.total} segmenti pronti"
+                            stringResource(R.string.ui_episode_generating_progress, episode.ready, episode.total)
                         } else {
-                            "È già in corso la generazione di un episodio."
+                            stringResource(R.string.ui_episode_other_generating)
                         },
                         color = Muted,
                         style = MaterialTheme.typography.bodySmall,
@@ -352,16 +398,22 @@ internal fun EpisodePage(
                 }
             }
         }
-        if (episode.segments.isNotEmpty()) {
-            item { Text("Segmenti", style = MaterialTheme.typography.titleMedium) }
+        if (episode.chapters.isEmpty()) {
+            item { Text(stringResource(R.string.ui_episode_no_chapters), color = Muted) }
         }
-        itemsIndexed(episode.segments, key = { _, segment -> segment.id }) { index, segment ->
-            val newChapter = segment.chapter?.takeIf { it != episode.segments.getOrNull(index - 1)?.chapter }
-            if (newChapter != null) {
-                Text(newChapter, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 6.dp))
+        for (chapter in episode.chapters) {
+            item(key = "chapter-${chapter.id}") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(chapter.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { pendingDeletion = chapter }) {
+                        Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.ui_episode_delete_named, chapter.title), tint = Muted)
+                    }
+                }
             }
-            val active = current && segment.id == state.playingSegmentId
-            SegmentRow(segment, active = active, onPlay = { onPlay(segment.id) })
+            items(segmentsByChapter[chapter.id].orEmpty(), key = { it.id }) { segment ->
+                val active = current && segment.id == state.playingSegmentId
+                SegmentRow(segment, active = active, onPlay = { onPlay(segment.id) })
+            }
         }
     }
 }
@@ -378,10 +430,10 @@ private fun SegmentRow(segment: SegmentUi, active: Boolean, onPlay: () -> Unit) 
                 Text(segment.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     when {
-                        active -> "Selezionato"
+                        active -> stringResource(R.string.ui_episode_selected)
                         segment.durationMs > 0 -> clockText(segment.durationMs)
-                        segment.ready -> "Pronto"
-                        else -> "Audio da generare"
+                        segment.ready -> stringResource(R.string.ui_episode_ready)
+                        else -> stringResource(R.string.ui_episode_audio_pending)
                     },
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
@@ -391,7 +443,7 @@ private fun SegmentRow(segment: SegmentUi, active: Boolean, onPlay: () -> Unit) 
                 Icon(Icons.Default.Check, contentDescription = null, tint = Gold, modifier = Modifier.padding(12.dp))
             } else if (segment.ready) {
                 IconButton(onClick = onPlay) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Ascolta ${segment.title}", tint = Gold)
+                    Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.ui_episode_play_named, segment.title), tint = Gold)
                 }
             }
         }
@@ -414,12 +466,12 @@ internal fun MiniPlayer(current: PodcastUi, state: RadioUiState, onOptions: () -
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(if (state.isPlaying) "In riproduzione" else "In pausa", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text(if (state.isPlaying) stringResource(R.string.ui_episode_playing) else stringResource(R.string.ui_episode_paused), color = Muted, style = MaterialTheme.typography.bodySmall)
             }
             IconButton(onClick = onOptions) {
-                Icon(Icons.Default.Settings, contentDescription = "Opzioni di ascolto")
+                Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.ui_section_listening))
             }
-            PlayControl(state.isPlaying, if (state.isPlaying) "Metti in pausa" else "Riprendi l’ascolto", onToggle, 48.dp)
+            PlayControl(state.isPlaying, if (state.isPlaying) stringResource(R.string.ui_action_pause) else stringResource(R.string.ui_action_resume), onToggle, 48.dp)
         }
     }
 }
@@ -441,19 +493,25 @@ internal fun PlaybackTimeline(state: RadioUiState, modifier: Modifier = Modifier
     }
 }
 
+@Composable
 internal fun episodeStatus(episode: PodcastUi): String = when {
     episode.allSegmentsReady && episode.durationMs > 0 -> clockText(episode.durationMs)
-    episode.allSegmentsReady -> "Pronto"
-    episode.failed > 0 -> "${episode.failed} segmenti da riprovare"
-    episode.ready > 0 -> "${episode.ready} di ${episode.total} segmenti pronti"
-    episode.estimatedDurationMs > 0 -> "Circa ${clockText(episode.estimatedDurationMs)} · Da generare"
-    episode.total > 0 -> "${episode.total} segmenti · Da generare"
-    else -> "In attesa di contenuti"
+    episode.allSegmentsReady -> stringResource(R.string.ui_episode_ready)
+    episode.failed > 0 -> pluralStringResource(R.plurals.ui_episode_retry_segments, episode.failed, episode.failed)
+    episode.ready > 0 -> stringResource(R.string.ui_episode_segments_ready, episode.ready, episode.total)
+    episode.estimatedDurationMs > 0 -> stringResource(R.string.ui_episode_estimated_pending, clockText(episode.estimatedDurationMs))
+    episode.total > 0 -> pluralStringResource(R.plurals.ui_episode_pending_segments, episode.total, episode.total)
+    else -> stringResource(R.string.ui_episode_waiting_content)
 }
 
+@Composable
 internal fun clockText(durationMs: Long): String {
     val seconds = durationMs.coerceAtLeast(0) / 1000
     val hours = seconds / 3600
-    return if (hours > 0) String.format(Locale.ITALY, "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60)
-    else String.format(Locale.ITALY, "%d:%02d", seconds / 60, seconds % 60)
+    val locale = appLocale()
+    return if (hours > 0) String.format(locale, "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60)
+    else String.format(locale, "%d:%02d", seconds / 60, seconds % 60)
 }
+
+@Composable
+internal fun appLocale(): Locale = LocalConfiguration.current.locales[0] ?: Locale.ITALIAN

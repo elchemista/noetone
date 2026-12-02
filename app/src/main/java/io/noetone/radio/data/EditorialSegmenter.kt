@@ -6,12 +6,12 @@ import java.util.Locale
 internal object EditorialSegmenter {
     private val whitespace = Regex("[\\p{Z}\\s]+")
 
-    fun split(text: String, wordsPerSegment: Int = 160): List<String> {
+    fun split(text: String, wordsPerSegment: Int = 160, locale: Locale = Locale.ITALIAN): List<String> {
         require(wordsPerSegment > 0)
         val source = text.trim()
         if (source.isEmpty()) return emptyList()
 
-        val boundaries = BreakIterator.getSentenceInstance(Locale.ITALIAN)
+        val boundaries = BreakIterator.getSentenceInstance(locale)
         boundaries.setText(source)
         val segments = mutableListOf<String>()
         val pending = ArrayList<String>(wordsPerSegment)

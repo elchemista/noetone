@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="intro_menu_entry">Guida introduttiva</string>
+    <string name="intro_skip">Salta</string>
+    <string name="intro_next">Avanti</string>
+    <string name="intro_start">Inizia</string>
+    <string name="intro_step_progress">Passaggio %1$d di %2$d</string>
+
+    <string name="intro_listen_title">Due modi per ascoltare</string>
+    <string name="intro_radio_body">La Radio crea una scaletta con i capitoli pronti e abilitati alla Radio. Quando sono disponibili, gli interventi del conduttore introducono i capitoli. Tocca «Riproduci» per ascoltare.</string>
+    <string name="intro_podcast_body">In Podcast scegli un episodio dalla libreria e ascoltane i capitoli con una sola voce narrante. Puoi riprendere da dove eri rimasto.</string>
+
+    <string name="intro_import_title">Aggiungi il tuo primo episodio</string>
+    <string name="intro_import_body">Tocca «+», poi «Importa contenuto». Incolla un copione oppure scegli un file di testo, JSON o audio.</string>
+    <string name="intro_sample_body">Se vuoi provare subito, carica un episodio di esempio. Per includere un tuo copione nella scaletta, attiva «Usa anche in Radio» durante l’importazione.</string>
+
+    <string name="intro_kokoro_title">Genera audio offline</string>
+    <string name="intro_kokoro_body">L’APK offline include Kokoro. Al primo avvio, il telefono prepara il modello direttamente dall’app. Una volta pronto, puoi generare l’audio anche senza Internet.</string>
+    <string name="intro_speech_body">Scegli la lingua della voce quando importi il copione. Sara e Nicola leggono in italiano, Heart e Adam in inglese americano. Apri l’episodio e tocca «Genera audio».</string>
+
+    <string name="intro_openrouter_title">Usa OpenRouter online</string>
+    <string name="intro_openrouter_body">Dal menu apri «OpenRouter». Inserisci la chiave API e scegli il modello e le voci. Per usare il servizio serve Internet.</string>
+    <string name="intro_openrouter_generate_body">Nell’episodio, tocca «Genera con OpenRouter» e conferma l’invio dei testi. Il servizio può consumare il credito del tuo account.</string>
+
+    <string name="intro_studio_title">Lavora dal computer con Studio</string>
+    <string name="intro_network_title">Connetti telefono e computer</string>
+    <string name="intro_network_body">Collega entrambi alla stessa rete Wi-Fi. Se usi un hotspot come rete condivisa, connetti telefono e computer alla rete dell’hotspot.</string>
+    <string name="intro_server_body">Sul telefono, apri «+» → «Studio · Server web» e tocca «Avvia server web». Sul computer, apri nel browser l’indirizzo mostrato e inserisci il codice di associazione.</string>
+    <string name="intro_browser_title">Importa e genera dal browser</string>
+    <string name="intro_browser_body">Da Studio puoi importare contenuti e usare Kokoro nel browser del computer. L’audio generato torna nella libreria del telefono.</string>
+    <string name="intro_reopen_body">Puoi riaprire la guida dal menu quando vuoi.</string>
+</resources>

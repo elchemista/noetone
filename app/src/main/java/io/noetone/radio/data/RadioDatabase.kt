@@ -1,6 +1,7 @@
 package io.noetone.radio.data
 
 import androidx.room.Dao
+import androidx.room.ColumnInfo
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -62,6 +63,7 @@ internal data class GenerationRow(
     val audioPath: String? = null,
     val durationMs: Long = 0,
     val error: String? = null,
+    @ColumnInfo(defaultValue = "'kokoro'") val engineKey: String = KOKORO_ENGINE,
 )
 
 @Entity(
@@ -141,6 +143,7 @@ internal data class LibraryRow(
     val episodeId: String,
     val episodeTitle: String,
     val description: String,
+    val languageTag: String,
     val chapterId: String?,
     val chapterTitle: String?,
     val chapterSummary: String?,
@@ -152,6 +155,7 @@ internal data class LibraryRow(
     val segmentOrder: Int?,
     val text: String?,
     val voiceId: String?,
+    val engineKey: String?,
     val state: JobState?,
     val audioPath: String?,
     val durationMs: Long?,
@@ -164,6 +168,7 @@ internal data class TransitionLibraryRow(
     val fromChapterId: String?,
     val toChapterId: String?,
     val voiceId: String,
+    val engineKey: String,
     val audioPath: String?,
     val durationMs: Long,
     val state: JobState,
@@ -174,11 +179,11 @@ internal data class TransitionLibraryRow(
 internal interface RadioDao {
     @Query(
         """
-        SELECT e.id AS episodeId, e.title AS episodeTitle, e.description,
+        SELECT e.id AS episodeId, e.title AS episodeTitle, e.description, e.languageTag,
             c.id AS chapterId, c.title AS chapterTitle, c.summary AS chapterSummary,
             c.radioEligible, c.tags, c.calmness, c.complexity,
             s.id AS segmentId, s.sortOrder AS segmentOrder,
-            g.text, g.voiceId, g.state, g.audioPath, g.durationMs, g.error
+            g.text, g.voiceId, g.engineKey, g.state, g.audioPath, g.durationMs, g.error
         FROM episodes AS e
         LEFT JOIN chapters AS c ON c.episodeId = e.id
         LEFT JOIN segments AS s ON s.chapterId = c.id
@@ -191,7 +196,7 @@ internal interface RadioDao {
     @Query(
         """
         SELECT t.episodeId, t.id, t.fromChapterId, t.toChapterId,
-            g.voiceId, g.audioPath, g.durationMs, g.state,
+            g.voiceId, g.engineKey, g.audioPath, g.durationMs, g.state,
             (t.fromChapterId IS NOT NULL AND source.id IS NULL)
             OR (t.toChapterId IS NOT NULL AND destination.id IS NULL) AS pending
         FROM transitions AS t
@@ -211,6 +216,24 @@ internal interface RadioDao {
 
     @Query("SELECT * FROM segments WHERE chapterId = :chapterId ORDER BY sortOrder, id")
     suspend fun segments(chapterId: String): List<SegmentRow>
+
+    @Query("DELETE FROM chapters WHERE id = :id AND episodeId = :episodeId")
+    suspend fun deleteChapter(episodeId: String, id: String): Int
+
+    @Query("DELETE FROM transitions WHERE episodeId = :episodeId AND (fromChapterId = :chapterId OR toChapterId = :chapterId)")
+    suspend fun deleteChapterTransitions(episodeId: String, chapterId: String)
+
+    @Query("SELECT * FROM generation WHERE id = :id")
+    suspend fun generation(id: String): GenerationRow?
+
+    @Query(
+        """
+        DELETE FROM generation WHERE id = :id
+        AND NOT EXISTS (SELECT 1 FROM segments WHERE recipeId = :id)
+        AND NOT EXISTS (SELECT 1 FROM transitions WHERE recipeId = :id)
+        """,
+    )
+    suspend fun deleteUnusedGeneration(id: String): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertEpisode(episode: EpisodeRow)
@@ -245,24 +268,26 @@ internal interface RadioDao {
         FROM generation AS g
         INNER JOIN segments AS s ON s.recipeId = g.id
         INNER JOIN chapters AS c ON c.id = s.chapterId
-        WHERE c.episodeId = :episodeId AND g.state = 'QUEUED'
+        WHERE c.episodeId = :episodeId AND g.state = 'QUEUED' AND g.engineKey = :engineKey
         ORDER BY c.sortOrder, c.id, s.sortOrder, s.id
         LIMIT 1
         """,
     )
-    suspend fun nextQueued(episodeId: String): GenerationRow?
+    suspend fun nextQueued(episodeId: String, engineKey: String): GenerationRow?
 
     @Query(
         """
         SELECT g.*
         FROM generation AS g
         INNER JOIN transitions AS t ON t.recipeId = g.id
-        WHERE t.episodeId = :episodeId AND g.state = 'QUEUED'
+        WHERE t.episodeId = :episodeId AND g.state = 'QUEUED' AND g.engineKey = :engineKey
+        AND (t.fromChapterId IS NULL OR EXISTS (SELECT 1 FROM chapters WHERE id = t.fromChapterId))
+        AND (t.toChapterId IS NULL OR EXISTS (SELECT 1 FROM chapters WHERE id = t.toChapterId))
         ORDER BY t.id
         LIMIT 1
         """,
     )
-    suspend fun nextQueuedTransition(episodeId: String): GenerationRow?
+    suspend fun nextQueuedTransition(episodeId: String, engineKey: String): GenerationRow?
 
     @Query(
         """
@@ -303,17 +328,19 @@ internal interface RadioDao {
     @Query(
         """
         UPDATE generation
-        SET state = 'QUEUED', attempt = NULL
+        SET state = CASE WHEN engineKey = 'kokoro' THEN 'QUEUED' ELSE 'FAILED' END,
+            error = CASE WHEN engineKey = 'kokoro' THEN NULL ELSE :cloudFailureMessage END,
+            attempt = NULL
         WHERE state = 'RUNNING'
         """,
     )
-    suspend fun recoverInterrupted()
+    suspend fun recoverInterrupted(cloudFailureMessage: String)
 
     @Query(
         """
         UPDATE generation
         SET state = 'QUEUED', error = NULL
-        WHERE state = 'FAILED' AND id IN (
+        WHERE state = 'FAILED' AND engineKey = :engineKey AND id IN (
             SELECT s.recipeId FROM segments AS s
             INNER JOIN chapters AS c ON c.id = s.chapterId
             WHERE c.episodeId = :episodeId
@@ -322,7 +349,7 @@ internal interface RadioDao {
         )
         """,
     )
-    suspend fun retryFailed(episodeId: String): Int
+    suspend fun retryFailed(episodeId: String, engineKey: String): Int
 
     @Query("SELECT * FROM playback_positions WHERE episodeId = :episodeId")
     suspend fun position(episodeId: String): PlaybackPositionRow?
@@ -351,7 +378,7 @@ internal interface RadioDao {
         TransitionRow::class,
         PlaybackPositionRow::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 internal abstract class RadioDatabase : RoomDatabase() {
