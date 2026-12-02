@@ -2,7 +2,7 @@
 
 # Noetone
 
-**Personal radio and podcasts for Android** · Kotlin · Local-first · `0.1.5-dev`
+**Personal radio and podcasts for Android** · Kotlin · Local-first · `0.1.6-dev`
 
 ## Why I built Noetone
 
@@ -37,6 +37,10 @@ The phone’s Studio screen shows recent episodes, including those still waiting
 ### Optional OpenRouter speech generation
 
 Open **Menu → OpenRouter**, enter your API key, then select a speech model and voices. In an episode, **Generate with OpenRouter** asks you to confirm before sending the queued text to the provider. OpenRouter requires Internet access and may use your account credit. Kokoro remains the default and generates speech offline with no API charges.
+
+Model choices show the published rate and billing unit. For a model with multiple providers, each row shows the rate for that provider when OpenRouter publishes it. A rejected speech request identifies the configured model and provider and shows a localized hint.
+
+Noetone sends one complete segment per speech request. For longer cloud narration, combine consecutive paragraphs with the same voice in a single JSON `segments[].text` field within the selected provider’s request limit. That text becomes one audio item with one playback position. [OpenRouter speech API](https://openrouter.ai/docs/api/api-reference/tts/create-speech)
 
 ## Build from source
 

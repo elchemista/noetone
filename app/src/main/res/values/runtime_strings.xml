@@ -103,6 +103,12 @@
     <string name="openrouter_credit_spent">Credito o limite di spesa OpenRouter esaurito.</string>
     <string name="openrouter_rate_limited">OpenRouter ha raggiunto il limite di frequenza. Riprova più tardi.</string>
     <string name="openrouter_request_rejected">OpenRouter ha rifiutato la richiesta (HTTP %1$d).</string>
+    <string name="openrouter_speech_bad_request">Sintesi OpenRouter rifiutata (HTTP 400) per %1$s · %2$s.</string>
+    <string name="openrouter_rejected_voice">La voce non è accettata. Aggiorna il catalogo e scegli una voce tra quelle disponibili per il modello.</string>
+    <string name="openrouter_rejected_text_length">Il testo supera il limite del modello. Dividilo in segmenti più brevi.</string>
+    <string name="openrouter_rejected_audio_format">Il modello non accetta il formato audio richiesto. Aggiorna il catalogo e seleziona di nuovo il modello.</string>
+    <string name="openrouter_rejected_speed">Il modello non accetta la velocità richiesta. Aggiorna il catalogo e seleziona di nuovo il modello.</string>
+    <string name="openrouter_rejected_configuration">Aggiorna il catalogo e verifica il modello, il provider e le voci selezionate.</string>
     <string name="openrouter_invalid_api_key">Inserisci una chiave API OpenRouter valida.</string>
     <string name="openrouter_choose_both_voices">Scegli entrambe le voci dal catalogo.</string>
     <string name="openrouter_voices_save_failed">Non è stato possibile salvare le voci OpenRouter.</string>
@@ -116,7 +122,9 @@
     <string name="openrouter_key_removal_failed">Android non è riuscito a rimuovere la chiave dal dispositivo.</string>
     <string name="openrouter_catalog_free">Tariffa di catalogo gratuita</string>
     <string name="openrouter_catalog_chars">Catalogo · %1$s / 1.000 caratteri</string>
+    <string name="openrouter_catalog_utf8">Catalogo · %1$s / 1.000 byte UTF-8</string>
     <string name="openrouter_catalog_audio">Catalogo · %1$s / secondo di audio</string>
+    <string name="openrouter_catalog_text_audio_tokens">Catalogo · %1$s / 1.000.000 token di testo · %2$s / 1.000.000 token audio</string>
     <string name="openrouter_catalog_variable">Catalogo · prezzo variabile in base a testo e audio</string>
     <string name="kokoro_invalid_audio">Il modello ha restituito audio non valido.</string>
     <string name="kokoro_empty_audio">Il modello ha restituito audio vuoto.</string>

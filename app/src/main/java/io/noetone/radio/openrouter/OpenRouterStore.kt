@@ -36,7 +36,7 @@ class OpenRouterStore internal constructor(context: Context, private val api: Op
     val state = updates.asStateFlow()
 
     fun priceLabelFor(context: Context): String? =
-        selection?.route?.price?.formatLabel(context)
+        selection?.route?.priceLabel(context)
 
     internal suspend fun catalog(): List<OpenRouterRoute> = api.catalog()
 
@@ -132,7 +132,7 @@ class OpenRouterStore internal constructor(context: Context, private val api: Op
             hostVoice = selected?.hostVoice,
             remainingLimitUsd = remainingLimit,
             keyVerified = keyVerified,
-            catalogPriceLabel = selected?.route?.price?.formatLabel(localizedContext(appContext)),
+            catalogPriceLabel = selected?.route?.priceLabel(localizedContext(appContext)),
             recipeKey = selected?.recipeKey(),
         )
     }

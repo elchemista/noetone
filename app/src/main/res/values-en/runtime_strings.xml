@@ -103,6 +103,12 @@
     <string name="openrouter_credit_spent">OpenRouter credit or the spending limit has been exhausted.</string>
     <string name="openrouter_rate_limited">OpenRouter reached the rate limit. Try again later.</string>
     <string name="openrouter_request_rejected">OpenRouter rejected the request (HTTP %1$d).</string>
+    <string name="openrouter_speech_bad_request">OpenRouter rejected speech generation (HTTP 400) for %1$s · %2$s.</string>
+    <string name="openrouter_rejected_voice">The voice is unsupported. Refresh the catalog and select a voice available for this model.</string>
+    <string name="openrouter_rejected_text_length">The text exceeds the model limit. Split it into shorter segments.</string>
+    <string name="openrouter_rejected_audio_format">The model rejected the requested audio format. Refresh the catalog and select the model again.</string>
+    <string name="openrouter_rejected_speed">The model rejected the requested speed. Refresh the catalog and select the model again.</string>
+    <string name="openrouter_rejected_configuration">Refresh the catalog and check the selected model, provider, and voices.</string>
     <string name="openrouter_invalid_api_key">Enter a valid OpenRouter API key.</string>
     <string name="openrouter_choose_both_voices">Choose both voices from the catalog.</string>
     <string name="openrouter_voices_save_failed">Could not save your OpenRouter voices.</string>
@@ -116,7 +122,9 @@
     <string name="openrouter_key_removal_failed">Android could not remove the key from the device.</string>
     <string name="openrouter_catalog_free">Free catalog rate</string>
     <string name="openrouter_catalog_chars">Catalog · %1$s / 1,000 characters</string>
+    <string name="openrouter_catalog_utf8">Catalog · %1$s / 1,000 UTF-8 bytes</string>
     <string name="openrouter_catalog_audio">Catalog · %1$s / second of audio</string>
+    <string name="openrouter_catalog_text_audio_tokens">Catalog · %1$s / 1,000,000 text tokens · %2$s / 1,000,000 audio tokens</string>
     <string name="openrouter_catalog_variable">Catalog · rate varies by text and audio</string>
     <string name="kokoro_invalid_audio">The model returned invalid audio.</string>
     <string name="kokoro_empty_audio">The model returned empty audio.</string>

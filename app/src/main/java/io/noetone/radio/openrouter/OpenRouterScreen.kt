@@ -1,5 +1,6 @@
 package io.noetone.radio.openrouter
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -191,7 +192,7 @@ fun OpenRouterScreen(store: OpenRouterStore) {
         if (chosen != null) {
             item {
                 Text(
-                    chosen.price?.formatLabel(context) ?: stringResource(R.string.ui_openrouter_catalog_price_unavailable),
+                    chosen.catalogPriceLabel(context),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -229,6 +230,7 @@ fun OpenRouterScreen(store: OpenRouterStore) {
             title = stringResource(R.string.ui_openrouter_select_model),
             entries = catalog,
             label = OpenRouterRoute::displayName,
+            supportingLabel = { it.catalogPriceLabel(context) },
             onDismiss = { picker = null },
             onSelect = { selected ->
                 route = selected
@@ -256,11 +258,15 @@ fun OpenRouterScreen(store: OpenRouterStore) {
 
 private enum class OpenRouterPicker { Model, Narrator, Host }
 
+private fun OpenRouterRoute.catalogPriceLabel(context: Context): String =
+    priceLabel(context) ?: context.getString(R.string.ui_openrouter_catalog_price_unavailable)
+
 @Composable
 private fun <T> OpenRouterChoice(
     title: String,
     entries: List<T>,
     label: (T) -> String,
+    supportingLabel: ((T) -> String)? = null,
     onDismiss: () -> Unit,
     onSelect: (T) -> Unit,
 ) {
@@ -283,7 +289,18 @@ private fun <T> OpenRouterChoice(
                 LazyColumn(Modifier.heightIn(max = 280.dp)) {
                     items(shown) { entry ->
                         TextButton(onClick = { onSelect(entry) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(label(entry))
+                            if (supportingLabel == null) {
+                                Text(label(entry))
+                            } else {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(label(entry))
+                                    Text(
+                                        supportingLabel(entry),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

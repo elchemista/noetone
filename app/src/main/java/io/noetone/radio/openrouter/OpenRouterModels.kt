@@ -59,15 +59,23 @@ internal data class OpenRouterRoute(
 ) {
     val routeId: String get() = "$modelId@$provider"
     val displayName: String get() = "$modelName · $provider"
+
+    fun priceLabel(context: Context): String? = price?.formatLabel(context, modelId)
 }
 
 internal data class OpenRouterPrice(val input: BigDecimal, val output: BigDecimal) {
     val isFree: Boolean get() = input.signum() == 0 && output.signum() == 0
 
-    fun formatLabel(context: Context): String = when {
+    fun formatLabel(context: Context, modelId: String): String = when {
         isFree -> context.getString(R.string.openrouter_catalog_free)
-        output.signum() == 0 -> context.getString(R.string.openrouter_catalog_chars, input.multiply(BigDecimal(1_000)).usd())
+        output.signum() == 0 && modelId.startsWith("fish-audio/") ->
+            context.getString(R.string.openrouter_catalog_utf8, input.movePointRight(3).usd())
+        output.signum() == 0 ->
+            context.getString(R.string.openrouter_catalog_chars, input.movePointRight(3).usd())
         input.signum() == 0 -> context.getString(R.string.openrouter_catalog_audio, output.usd())
+        modelId.startsWith("google/gemini-") -> context.getString(
+            R.string.openrouter_catalog_text_audio_tokens, input.movePointRight(6).usd(), output.movePointRight(6).usd(),
+        )
         else -> context.getString(R.string.openrouter_catalog_variable)
     }
 }
@@ -111,13 +119,29 @@ internal fun JSONObject.parseSpeechCatalog(prices: Map<String, OpenRouterPrice>)
 
 internal fun JSONObject.parseSpeechPrices(): Map<String, OpenRouterPrice> =
     optJSONArray("data").objects().mapNotNull { model ->
-        val pricing = model.optJSONObject("pricing") ?: return@mapNotNull null
-        val input = pricing.optString("prompt").toBigDecimalOrNull()?.takeIf { it.signum() >= 0 }
-            ?: return@mapNotNull null
-        val output = pricing.optString("completion").toBigDecimalOrNull()?.takeIf { it.signum() >= 0 }
-            ?: return@mapNotNull null
-        model.optString("id") to OpenRouterPrice(input, output)
+        val id = model.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        model.readSpeechPrice()?.let { id to it }
     }.toMap()
+
+internal fun JSONObject.parseSpeechEndpointPrices(): Map<String, OpenRouterPrice> =
+    optJSONObject("data")?.optJSONArray("endpoints").objects().mapNotNull { endpoint ->
+        val tag = endpoint.optString("tag").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        endpoint.readSpeechPrice()?.let { tag to it }
+    }.toMap()
+
+internal fun JSONObject.speechModelIdsWithMultipleProviders(): Set<String> =
+    optJSONArray("data").objects().mapNotNull { model ->
+        val providers = model.optJSONArray("endpoints").objects()
+            .map { it.optString("provider_slug") }.filter(String::isNotBlank).toSet()
+        model.optString("id").takeIf { it.isNotBlank() && providers.size > 1 }
+    }.toSet()
+
+private fun JSONObject.readSpeechPrice(): OpenRouterPrice? {
+    val pricing = optJSONObject("pricing") ?: return null
+    val input = pricing.optString("prompt").toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: return null
+    val output = pricing.optString("completion").toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: return null
+    return OpenRouterPrice(input, output)
+}
 
 private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)

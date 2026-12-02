@@ -10,10 +10,14 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -43,14 +47,29 @@ internal class OpenRouterApi(context: Context, private val http: Call.Factory = 
         return OpenRouterKeyStatus(remaining)
     }
 
-    suspend fun catalog(): List<OpenRouterRoute> {
+    suspend fun catalog(): List<OpenRouterRoute> = coroutineScope {
         val catalog = getJson("/audio/speech/models")
         val prices = try {
             getJson("/models?output_modalities=speech").parseSpeechPrices()
         } catch (_: IOException) {
             emptyMap()
         }
-        return catalog.parseSpeechCatalog(prices)
+        val routes = catalog.parseSpeechCatalog(prices)
+        val modelIds = catalog.speechModelIdsWithMultipleProviders().intersect(routes.map(OpenRouterRoute::modelId).toSet())
+        val endpointPrices = modelIds.filter(MODEL_PATH::matches).map { id ->
+            async {
+                id to try {
+                    getJson("/models/$id/endpoints").parseSpeechEndpointPrices()
+                } catch (_: IOException) {
+                    emptyMap()
+                }
+            }
+        }.awaitAll().toMap()
+        routes.map { route ->
+            if (route.modelId in modelIds) {
+                route.copy(price = endpointPrices[route.modelId]?.get(route.provider))
+            } else route
+        }
     }
 
     suspend fun speech(
@@ -83,7 +102,7 @@ internal class OpenRouterApi(context: Context, private val http: Call.Factory = 
             .post(SpeechBody(payload.toString().toByteArray(Charsets.UTF_8)))
             .build()
         return try {
-            http.newCall(request).consume(context) { response ->
+            http.newCall(request).consume(context, route) { response ->
                 val body = response.body ?: throw IOException(context.runtimeString(R.string.openrouter_empty_response))
                 val mime = body.contentType()
                 if (mime != null && mime.type != "audio" && (mime.type != "application" || mime.subtype != "octet-stream")) {
@@ -154,6 +173,7 @@ internal class OpenRouterApi(context: Context, private val http: Call.Factory = 
     companion object {
         private const val MAX_AUDIO_BYTES = 40L * 1024 * 1024
         private const val MAX_JSON_BYTES = 8L * 1024 * 1024
+        private val MODEL_PATH = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._:-]*")
         private val sharedHttpClient = OkHttpClient.Builder()
             .retryOnConnectionFailure(false)
             .followRedirects(false)
@@ -187,7 +207,11 @@ private class SpeechBody(private val bytes: ByteArray) : RequestBody() {
     }
 }
 
-private suspend fun <T> Call.consume(context: Context, block: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
+private suspend fun <T> Call.consume(
+    context: Context,
+    speechRoute: OpenRouterRoute? = null,
+    block: (Response) -> T,
+): T = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, error: IOException) {
@@ -197,8 +221,14 @@ private suspend fun <T> Call.consume(context: Context, block: (Response) -> T): 
         override fun onResponse(call: Call, response: Response) {
             response.use {
                 val result = try {
-                    if (!it.isSuccessful) throw OpenRouterRejected(it.code, context)
                     if (!continuation.isActive) return
+                    if (!it.isSuccessful) {
+                        val detail = if (it.code == 400 && speechRoute != null) {
+                            context.runtimeString(R.string.openrouter_speech_bad_request, speechRoute.modelId, speechRoute.provider) +
+                                " " + context.runtimeString(it.speechRejectionReason())
+                        } else null
+                        throw OpenRouterRejected(it.code, context, detail)
+                    }
                     Result.success(block(it))
                 } catch (error: Exception) {
                     Result.failure(error)
@@ -207,6 +237,29 @@ private suspend fun <T> Call.consume(context: Context, block: (Response) -> T): 
             }
         }
     })
+}
+
+private fun Response.speechRejectionReason(): Int {
+    // Error details from providers can echo private input. Only display localized hints.
+    val error = try {
+        JSONObject(peekBody(16_384L).string()).optJSONObject("error")
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
+    }
+    val message = listOfNotNull(error?.optString("message"), error?.optJSONObject("metadata")?.optString("raw"))
+        .joinToString(" ").lowercase(Locale.ROOT)
+    return when {
+        listOf("unknown voice", "invalid voice", "unsupported voice", "supported voices:", "voice_not_found")
+            .any(message::contains) -> R.string.openrouter_rejected_voice
+        listOf("too long", "max_input", "input limit", "text length", "character limit", "context length", "too many characters", "too many tokens")
+            .any(message::contains) -> R.string.openrouter_rejected_text_length
+        listOf("response_format", "unsupported format", "audio format").any(message::contains) ->
+            R.string.openrouter_rejected_audio_format
+        "speed" in message -> R.string.openrouter_rejected_speed
+        else -> R.string.openrouter_rejected_configuration
+    }
 }
 
 private fun InputStream.copyWithinLimit(destination: OutputStream, limit: Long, context: Context) {
@@ -221,8 +274,8 @@ private fun InputStream.copyWithinLimit(destination: OutputStream, limit: Long, 
     }
 }
 
-private class OpenRouterRejected(val code: Int, context: Context) : IOException(
-    when (code) {
+private class OpenRouterRejected(val code: Int, context: Context, detail: String? = null) : IOException(
+    detail ?: when (code) {
         401, 403 -> context.runtimeString(R.string.openrouter_key_or_access_rejected)
         402 -> context.runtimeString(R.string.openrouter_credit_spent)
         429 -> context.runtimeString(R.string.openrouter_rate_limited)
